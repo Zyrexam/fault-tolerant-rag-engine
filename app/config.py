@@ -1,0 +1,42 @@
+from typing import Self
+
+from pydantic import model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+    chunk_size: int = 512
+    chunk_overlap: int = 64
+    embed_batch_size: int = 32
+    embed_model: str = "BAAI/bge-small-en-v1.5"
+    embed_dim: int = 384
+    rerank_model: str = "Xenova/ms-marco-MiniLM-L-6-v2"
+
+    postgres_dsn: str = "postgresql+asyncpg://rag:rag@postgres:5432/rag"
+
+    kafka_bootstrap: str = "kafka:9092"
+    kafka_ingest_topic: str = "rag.ingest.jobs"
+    kafka_dlq_topic: str = "rag.ingest.dlq"
+    kafka_group_id: str = "rag-ingest-workers"
+
+    minio_endpoint: str = "minio:9000"
+    minio_access_key: str = "minioadmin"
+    minio_secret_key: str = "minioadmin"  # noqa: S105
+    minio_bucket: str = "raw-docs"
+    minio_secure: bool = False
+
+    rrf_k: int = 60
+    candidate_k: int = 20
+    fusion_k: int = 15
+    top_k: int = 5
+
+    @model_validator(mode="after")
+    def _overlap_within_chunk(self) -> Self:
+        if self.chunk_overlap >= self.chunk_size:
+            raise ValueError("chunk_overlap must be smaller than chunk_size")
+        return self
+
+
+settings = Settings()
