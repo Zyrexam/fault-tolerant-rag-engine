@@ -56,8 +56,7 @@ services:
     restart: "no"
 
   minio:
-    image: minio/minio:latest
-    command: server /data --console-address ":9001"
+    image: docker.io/bitnamilegacy/minio:latest
     environment:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-minioadmin}
@@ -67,7 +66,7 @@ services:
     volumes:
       - miniodata:/data
     healthcheck:
-      test: ["CMD-SHELL", "mc ready local"]
+      test: ["CMD-SHELL", "curl -f http://localhost:9000/minio/health/live"]
       interval: 5s
       timeout: 3s
       retries: 20
