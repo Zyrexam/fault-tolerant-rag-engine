@@ -19,6 +19,7 @@ dependencies = [
     "fastembed>=0.3",
     "pypdf>=4.2",
     "prometheus-client>=0.20",
+    "python-multipart>=0.0.9",
 ]
 
 [project.optional-dependencies]
