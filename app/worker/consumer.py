@@ -1,0 +1,150 @@
+import asyncio
+import json
+import traceback
+import uuid
+from typing import Any
+
+from aiokafka import AIOKafkaConsumer, AIOKafkaProducer
+from minio import Minio
+from sqlalchemy import update
+from sqlalchemy.dialects.postgresql import insert
+
+from app.config import settings
+from app.db.models import Document, DocumentChunk, DocumentStatus, IngestionJob
+from app.db.session import session_factory
+from app.worker.embedder import embed_documents
+from app.worker.parser import ParseError, chunk_text, parse_to_text
+
+RETRY_BACKOFFS = [1, 2, 4]
+
+_producer: AIOKafkaProducer | None = None
+
+
+def _get_producer() -> AIOKafkaProducer:
+    global _producer
+    if _producer is None:
+        _producer = AIOKafkaProducer(bootstrap_servers=settings.kafka_bootstrap, acks="all")
+    return _producer
+
+
+def _get_minio() -> Minio:
+    return Minio(
+        settings.minio_endpoint,
+        access_key=settings.minio_access_key,
+        secret_key=settings.minio_secret_key,
+        secure=settings.minio_secure,
+    )
+
+
+async def _download(minio_key: str) -> bytes:
+    reader = _get_minio().get_object(settings.minio_bucket, minio_key)
+    try:
+        return reader.read()
+    finally:
+        reader.close()
+
+
+async def process_message(payload: dict[str, Any]) -> None:
+    document_id = uuid.UUID(payload["document_id"])
+
+    async with session_factory() as session:
+        document = await session.get(Document, document_id)
+        if document is None:
+            raise ValueError(f"no document {document_id}")
+        await session.execute(
+            update(Document)
+            .where(Document.id == document_id)
+            .values(status=DocumentStatus.PROCESSING)
+        )
+        await session.commit()
+
+    data = await _download(payload["minio_key"])
+    text = parse_to_text(data, document.filename)
+    chunks = chunk_text(text)
+    vectors = embed_documents(chunks)
+
+    rows = [
+        {
+            "document_id": document_id,
+            "tenant_id": document.tenant_id,
+            "chunk_index": index,
+            "content": chunk,
+            "embedding": vector,
+        }
+        for index, (chunk, vector) in enumerate(zip(chunks, vectors, strict=False))
+    ]
+
+    # One transaction for the whole document: never a partial chunk set.
+    async with session_factory() as session:
+        statement = insert(DocumentChunk).values(rows)
+        statement = statement.on_conflict_do_update(
+            constraint="uq_chunks_document_index",
+            set_={
+                "content": statement.excluded.content,
+                "embedding": statement.excluded.embedding,
+            },
+        )
+        await session.execute(statement)
+
+        document = await session.get(Document, document_id)
+        if document is not None:
+            document.chunk_count = len(rows)
+            document.status = DocumentStatus.COMPLETED
+
+        job = await session.get(IngestionJob, uuid.UUID(payload["job_id"]))
+        if job is not None:
+            job.attempt_count += 1
+
+        await session.commit()
+
+
+async def send_to_dlq(payload: dict[str, Any], exc: BaseException) -> None:
+    await _get_producer().send_and_wait(
+        settings.kafka_dlq_topic,
+        value=json.dumps(
+            {"payload": payload, "error": "".join(traceback.format_exception(exc))}
+        ).encode(),
+    )
+    async with session_factory() as session:
+        job = await session.get(IngestionJob, uuid.UUID(payload["job_id"]))
+        if job is not None:
+            job.error_message = f"{type(exc).__name__}: {exc}"
+        document = await session.get(Document, uuid.UUID(payload["document_id"]))
+        if document is not None:
+            document.status = DocumentStatus.FAILED_DLQ
+        await session.commit()
+
+
+async def process_with_retry(payload: dict[str, Any]) -> None:
+    attempts = len(RETRY_BACKOFFS) + 1
+    for attempt in range(attempts):
+        try:
+            await process_message(payload)
+            return
+        except ParseError as exc:
+            await send_to_dlq(payload, exc)
+            return
+        except Exception as exc:
+            if attempt + 1 >= attempts:
+                await send_to_dlq(payload, exc)
+                return
+            await asyncio.sleep(RETRY_BACKOFFS[attempt])
+
+
+async def run() -> None:
+    consumer = AIOKafkaConsumer(
+        settings.kafka_ingest_topic,
+        bootstrap_servers=settings.kafka_bootstrap,
+        group_id=settings.kafka_group_id,
+        enable_auto_commit=False,
+    )
+    await consumer.start()
+    try:
+        while True:
+            message = await consumer.getone()
+            if message.value is not None:
+                payload = json.loads(message.value.decode())
+                await process_with_retry(payload)
+            await consumer.commit()
+    finally:
+        await consumer.stop()
