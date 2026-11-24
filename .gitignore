@@ -1,5 +1,6 @@
 # Local-only agent scaffolding — never in git history
 .scratch/
+.factory/
 docs/agents/
 AGENTS.md
 

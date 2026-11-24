@@ -1,5 +1,3 @@
-"""Proves the running stack matches the schema contract."""
-
 import asyncio
 import os
 import urllib.request
@@ -12,7 +10,7 @@ TABLES = {"documents", "ingestion_jobs", "document_chunks", "agent_runs", "agent
 INDEXES = {
     "ix_chunks_embedding_hnsw": "hnsw",
     "ix_chunks_search_tsv_gin": "gin",
-}
+}   
 
 
 async def check_database() -> list[str]:
