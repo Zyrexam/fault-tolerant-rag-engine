@@ -1,3 +1,4 @@
+import asyncio
 import hashlib
 import json
 import os
@@ -113,7 +114,7 @@ async def upload_document(
             return _duplicate_response()
 
         key = f"{tenant_id}/{sha}{ext}"
-        _upload_to_minio(file, key)
+        await asyncio.to_thread(_upload_to_minio, file, key)
 
         document = Document(
             tenant_id=tenant_id,
@@ -121,10 +122,10 @@ async def upload_document(
             filename=file.filename or "",
             minio_object_key=key,
         )
-        await session.flush()
-        job = IngestionJob(document_id=document.id)
-        session.add_all([document, job])
         try:
+            await session.flush()
+            job = IngestionJob(document_id=document.id)
+            session.add_all([document, job])
             await session.commit()
         except IntegrityError:
             await session.rollback()

@@ -34,8 +34,6 @@ def parse_to_text(data: bytes, filename: str) -> str:
 def chunk_text(text: str, chunk_size: int | None = None, overlap: int | None = None) -> list[str]:
     size = settings.chunk_size if chunk_size is None else chunk_size
     ov = settings.chunk_overlap if overlap is None else overlap
-    if ov >= size:
-        raise ValueError("overlap must be smaller than chunk_size")
     chunks = []
     start = 0
     while start < len(text):

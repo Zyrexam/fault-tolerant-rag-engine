@@ -71,7 +71,7 @@ async def process_message(payload: dict[str, Any]) -> None:
             "content": chunk,
             "embedding": vector,
         }
-        for index, (chunk, vector) in enumerate(zip(chunks, vectors, strict=False))
+        for index, (chunk, vector) in enumerate(zip(chunks, vectors, strict=True))
     ]
 
     # One transaction for the whole document: never a partial chunk set.
