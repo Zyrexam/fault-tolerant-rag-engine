@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 from typing import Annotated, Literal
+from uuid import UUID
 
 from aiokafka import AIOKafkaProducer
 from fastapi import APIRouter, File, Form, HTTPException, Response, UploadFile
@@ -34,6 +35,15 @@ class UploadResponse(BaseModel):
 class DeduplicatedResponse(BaseModel):
     status: Literal["DEDUPLICATED"]
     embeddings_skipped: bool
+
+
+class JobStatusResponse(BaseModel):
+    job_id: str
+    document_id: str
+    status: DocumentStatus
+    attempt_count: int
+    error_message: str | None
+    chunk_count: int
 
 
 def _extension(filename: str | None) -> str:
@@ -143,3 +153,25 @@ async def upload_document(
             }
         )
         return UploadResponse(job_id=str(job.job_id), document_id=str(document.id))
+
+
+@router.get("/documents/{job_id}")
+async def get_job_status(job_id: UUID) -> JobStatusResponse:
+    async with session_factory() as session:
+        result = await session.execute(
+            select(IngestionJob, Document)
+            .join(Document, IngestionJob.document_id == Document.id)
+            .where(IngestionJob.job_id == job_id)
+        )
+        row = result.first()
+        if row is None:
+            raise HTTPException(404, "job not found")
+        job, document = row
+        return JobStatusResponse(
+            job_id=str(job.job_id),
+            document_id=str(job.document_id),
+            status=document.status,
+            attempt_count=job.attempt_count,
+            error_message=job.error_message,
+            chunk_count=document.chunk_count,
+        )
