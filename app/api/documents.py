@@ -156,12 +156,16 @@ async def upload_document(
 
 
 @router.get("/documents/{job_id}")
-async def get_job_status(job_id: UUID) -> JobStatusResponse:
+async def get_job_status(job_id: str) -> JobStatusResponse:
+    try:
+        job_uuid = UUID(job_id)
+    except ValueError as exc:
+        raise HTTPException(404, "job not found") from exc
     async with session_factory() as session:
         result = await session.execute(
             select(IngestionJob, Document)
             .join(Document, IngestionJob.document_id == Document.id)
-            .where(IngestionJob.job_id == job_id)
+            .where(IngestionJob.job_id == job_uuid)
         )
         row = result.first()
         if row is None:
