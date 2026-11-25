@@ -45,14 +45,20 @@ class LLMClient(AgentLLM):
     async def close(self) -> None:
         await self._client.aclose()
 
+    async def __aenter__(self) -> "LLMClient":
+        return self
+
+    async def __aexit__(self, *exc_info: object) -> None:
+        await self.close()
+
 
 class MockAgentLLM(AgentLLM):
     """Deterministic mock for the agent executor: canned response, or echo of the last message."""
 
-    def __init__(self, response: str | None = None) -> None:
-        self._response = response
+    def __init__(self, canned_response: str | None = None) -> None:
+        self._canned_response = canned_response
 
     async def complete(self, messages: list[dict[str, Any]]) -> str:
-        if self._response is not None:
-            return self._response
+        if self._canned_response is not None:
+            return self._canned_response
         return str(messages[-1].get("content", "")) if messages else ""
