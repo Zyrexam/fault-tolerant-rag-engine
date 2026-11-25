@@ -26,3 +26,13 @@ def test_fuse_rrf_sums_both_lists_and_reports_scores() -> None:
     assert out[0]["vector_score"] == pytest.approx(0.9)
     assert out[0]["bm25_score"] == pytest.approx(1.2)
     assert out[0]["rrf_score"] == pytest.approx(2 / 61)
+
+
+def test_fuse_rrf_limits_to_fusion_k_sorted_by_score() -> None:
+    from app.config import settings
+
+    candidates = [_Candidate(id=uuid.uuid4(), content=f"c{i}", score=0.1) for i in range(20)]
+    out = _fuse_rrf(candidates, [])
+    assert len(out) == settings.fusion_k
+    scores = [r["rrf_score"] for r in out]
+    assert scores == sorted(scores, reverse=True)
