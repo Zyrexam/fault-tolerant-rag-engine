@@ -16,6 +16,7 @@ class RetrievalResult(TypedDict):
     vector_score: float
     bm25_score: float
     rrf_score: float
+    rerank_score: float
 
 
 class _Candidate(TypedDict):
@@ -54,7 +55,11 @@ async def retrieve_vector(
     """Top-`settings.top_k` chunks by cosine similarity (mode="vector")."""
     return [
         RetrievalResult(
-            content=c["content"], vector_score=c["score"], bm25_score=0.0, rrf_score=0.0
+            content=c["content"],
+            vector_score=c["score"],
+            bm25_score=0.0,
+            rrf_score=0.0,
+            rerank_score=0.0,
         )
         for c in await _vector_candidates(session, query_embedding, settings.top_k)
     ]
@@ -81,6 +86,7 @@ def _fuse_rrf(
             vector_score=vec_scores.get(chunk_id, 0.0),
             bm25_score=bm25_scores.get(chunk_id, 0.0),
             rrf_score=rrf_scores[chunk_id],
+            rerank_score=0.0,
         )
         for chunk_id in top
     ]
