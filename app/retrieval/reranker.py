@@ -1,7 +1,8 @@
 """Cross-encoder reranker: fastembed ONNX model over fused candidates."""
 
 import asyncio
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
+from typing import Protocol
 
 from fastembed.rerank.cross_encoder import TextCrossEncoder
 
@@ -11,6 +12,10 @@ from app.retrieval.hybrid import RetrievalResult
 _model: TextCrossEncoder | None = None
 
 
+class CrossEncoder(Protocol):
+    def rerank(self, query: str, documents: list[str]) -> Iterable[float]: ...
+
+
 def get_model() -> TextCrossEncoder:
     global _model
     if _model is None:
@@ -18,7 +23,7 @@ def get_model() -> TextCrossEncoder:
     return _model
 
 
-def _score(encoder: TextCrossEncoder, query: str, documents: list[str]) -> list[float]:
+def _score(encoder: CrossEncoder, query: str, documents: list[str]) -> list[float]:
     return [float(score) for score in encoder.rerank(query, documents)]
 
 
@@ -26,7 +31,7 @@ async def rerank(
     query: str,
     results: Sequence[RetrievalResult],
     top_k: int = settings.top_k,
-    encoder: TextCrossEncoder | None = None,
+    encoder: CrossEncoder | None = None,
 ) -> list[RetrievalResult]:
     """Re-sort candidates by cross-encoder score, returning at most `top_k`."""
     if not results:

@@ -64,11 +64,13 @@ async def test_retrieve_hybrid_passes_candidate_k_and_fuses(
     bm25_only = [_chunk(f"b{i}") for i in range(settings.fusion_k + 1)]
     limits: list[tuple[str, int]] = []
 
-    async def fake_vector(session, query_embedding, limit):
+    async def fake_vector(
+        session: object, query_embedding: list[float], limit: int
+    ) -> list[_Candidate]:
         limits.append(("vector", limit))
         return [shared, *vec_only]
 
-    async def fake_bm25(session, query_text, limit):
+    async def fake_bm25(session: object, query_text: str, limit: int) -> list[_Candidate]:
         limits.append(("bm25", limit))
         return [shared, *bm25_only]
 

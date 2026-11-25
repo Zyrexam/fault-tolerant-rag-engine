@@ -65,7 +65,7 @@ def make_document(**overrides: object) -> Document:
         "filename": "guide.md",
         "minio_object_key": "acme/guide.md",
     }
-    return Document(**{**values, **overrides})  # type: ignore[arg-type]
+    return Document(**{**values, **overrides})
 
 
 async def _snapshot(engine: AsyncEngine, document_id: uuid.UUID) -> list[tuple[int, str, str]]:
