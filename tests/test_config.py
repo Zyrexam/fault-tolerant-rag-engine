@@ -5,7 +5,7 @@ from app.config import Settings
 
 
 def test_defaults_match_spec() -> None:
-    s = Settings(_env_file=None)  # type: ignore[call-arg]
+    s = Settings(_env_file=None)
 
     assert (s.chunk_size, s.chunk_overlap, s.embed_batch_size) == (512, 64, 32)
     assert (s.rrf_k, s.candidate_k, s.fusion_k, s.top_k) == (60, 20, 15, 5)
@@ -14,4 +14,4 @@ def test_defaults_match_spec() -> None:
 
 def test_overlap_must_be_smaller_than_chunk() -> None:
     with pytest.raises(ValidationError):
-        Settings(_env_file=None, chunk_size=64, chunk_overlap=64)  # type: ignore[call-arg]
+        Settings(_env_file=None, chunk_size=64, chunk_overlap=64)

@@ -55,7 +55,7 @@ def make_document(**overrides: object) -> Document:
         "filename": "guide.md",
         "minio_object_key": "raw/acme/guide.md",
     }
-    return Document(**{**values, **overrides})  # type: ignore[arg-type]
+    return Document(**{**values, **overrides})
 
 
 async def test_creates_all_tables_and_both_index_kinds(db: AsyncEngine) -> None:
@@ -67,7 +67,7 @@ async def test_creates_all_tables_and_both_index_kinds(db: AsyncEngine) -> None:
                 )
             ).scalars()
         )
-        indexes = dict(
+        indexes: dict[str, str] = dict(
             (
                 await conn.execute(
                     text(
