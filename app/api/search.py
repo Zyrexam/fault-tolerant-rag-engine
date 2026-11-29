@@ -1,0 +1,61 @@
+import asyncio
+from typing import Annotated, Literal
+
+from fastapi import APIRouter, Depends
+from pydantic import BaseModel, Field
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.db.session import get_session
+from app.retrieval.hybrid import retrieve_hybrid, retrieve_vector
+from app.retrieval.reranker import rerank
+from app.worker.embedder import embed_query
+
+router = APIRouter(prefix="/v1")
+
+
+class SearchRequest(BaseModel):
+    tenant_id: str = Field(min_length=1, max_length=128)
+    query: str = Field(min_length=1)
+    mode: Literal["vector", "hybrid"] = "hybrid"
+    top_k: int = Field(default=5, ge=1, le=50)
+
+
+class SearchResult(BaseModel):
+    content: str
+    vector_score: float
+    bm25_score: float
+    rrf_score: float
+    rerank_score: float
+
+
+class SearchResponse(BaseModel):
+    mode: Literal["vector", "hybrid"]
+    results: list[SearchResult]
+
+
+@router.post("/search")
+async def search(
+    request: SearchRequest,
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> SearchResponse:
+    query_embedding = await asyncio.to_thread(embed_query, request.query)
+    if request.mode == "vector":
+        results = await retrieve_vector(
+            session,
+            query_embedding,
+            tenant_id=request.tenant_id,
+            limit=request.top_k,
+        )
+        results = results[: request.top_k]
+    else:
+        results = await retrieve_hybrid(
+            session,
+            query_embedding,
+            request.query,
+            tenant_id=request.tenant_id,
+        )
+        results = await rerank(request.query, results, top_k=request.top_k)
+    return SearchResponse(
+        mode=request.mode,
+        results=[SearchResult(**result) for result in results],
+    )

@@ -26,23 +26,33 @@ class _Candidate(TypedDict):
 
 
 async def _vector_candidates(
-    session: AsyncSession, query_embedding: Sequence[float], limit: int
+    session: AsyncSession,
+    query_embedding: Sequence[float],
+    limit: int,
+    tenant_id: str | None = None,
 ) -> list[_Candidate]:
     dist = DocumentChunk.embedding.cosine_distance(query_embedding)
-    result = await session.execute(
-        select(DocumentChunk.id, DocumentChunk.content, dist).order_by(dist).limit(limit)
-    )
+    statement = select(DocumentChunk.id, DocumentChunk.content, dist)
+    if tenant_id is not None:
+        statement = statement.where(DocumentChunk.tenant_id == tenant_id)
+    result = await session.execute(statement.order_by(dist).limit(limit))
     return [
         _Candidate(id=chunk_id, content=content, score=1.0 - distance)
         for chunk_id, content, distance in result.all()
     ]
 
 
-async def _bm25_candidates(session: AsyncSession, query_text: str, limit: int) -> list[_Candidate]:
+async def _bm25_candidates(
+    session: AsyncSession,
+    query_text: str,
+    limit: int,
+    tenant_id: str | None = None,
+) -> list[_Candidate]:
     score = func.ts_rank_cd(DocumentChunk.search_tsv, func.plainto_tsquery(query_text))
-    result = await session.execute(
-        select(DocumentChunk.id, DocumentChunk.content, score).order_by(score.desc()).limit(limit)
-    )
+    statement = select(DocumentChunk.id, DocumentChunk.content, score)
+    if tenant_id is not None:
+        statement = statement.where(DocumentChunk.tenant_id == tenant_id)
+    result = await session.execute(statement.order_by(score.desc()).limit(limit))
     return [
         _Candidate(id=chunk_id, content=content, score=rank)
         for chunk_id, content, rank in result.all()
@@ -50,9 +60,12 @@ async def _bm25_candidates(session: AsyncSession, query_text: str, limit: int) -
 
 
 async def retrieve_vector(
-    session: AsyncSession, query_embedding: Sequence[float]
+    session: AsyncSession,
+    query_embedding: Sequence[float],
+    tenant_id: str | None = None,
+    limit: int = settings.top_k,
 ) -> list[RetrievalResult]:
-    """Top-`settings.top_k` chunks by cosine similarity (mode="vector")."""
+    """Top-`limit` chunks by cosine similarity (mode="vector")."""
     return [
         RetrievalResult(
             content=c["content"],
@@ -61,7 +74,9 @@ async def retrieve_vector(
             rrf_score=0.0,
             rerank_score=0.0,
         )
-        for c in await _vector_candidates(session, query_embedding, settings.top_k)
+        for c in await _vector_candidates(
+            session, query_embedding, limit, tenant_id
+        )
     ]
 
 
@@ -93,9 +108,16 @@ def _fuse_rrf(
 
 
 async def retrieve_hybrid(
-    session: AsyncSession, query_embedding: Sequence[float], query_text: str
+    session: AsyncSession,
+    query_embedding: Sequence[float],
+    query_text: str,
+    tenant_id: str | None = None,
 ) -> list[RetrievalResult]:
     """Fused candidates: top-`candidate_k` vector + top-`candidate_k` bm25, RRF, top-`fusion_k`."""
-    vec_rows = await _vector_candidates(session, query_embedding, settings.candidate_k)
-    bm25_rows = await _bm25_candidates(session, query_text, settings.candidate_k)
+    vec_rows = await _vector_candidates(
+        session, query_embedding, settings.candidate_k, tenant_id
+    )
+    bm25_rows = await _bm25_candidates(
+        session, query_text, settings.candidate_k, tenant_id
+    )
     return _fuse_rrf(vec_rows, bm25_rows)

@@ -1,0 +1,106 @@
+from typing import Any
+
+from fastapi.testclient import TestClient
+
+from app.main import app
+from app.retrieval.hybrid import RetrievalResult
+
+
+def _result(content: str) -> RetrievalResult:
+    return RetrievalResult(
+        content=content,
+        vector_score=0.8,
+        bm25_score=0.7,
+        rrf_score=0.03,
+        rerank_score=0.9,
+    )
+
+
+def test_search_hybrid(monkeypatch: Any) -> None:
+    captured: dict[str, object] = {}
+
+    async def fake_hybrid(
+        session: object,
+        embedding: list[float],
+        query: str,
+        tenant_id: str | None = None,
+    ) -> list[RetrievalResult]:
+        captured["tenant_id"] = tenant_id
+        captured["query"] = query
+        captured["embedding"] = embedding
+        return [_result("matched")]
+
+    async def fake_rerank(
+        query: str,
+        results: list[RetrievalResult],
+        top_k: int = 5,
+        encoder: object | None = None,
+    ) -> list[RetrievalResult]:
+        captured["top_k"] = top_k
+        return results[:top_k]
+
+    monkeypatch.setattr("app.api.search.embed_query", lambda query: [0.1, 0.2])
+    monkeypatch.setattr("app.api.search.retrieve_hybrid", fake_hybrid)
+    monkeypatch.setattr("app.api.search.rerank", fake_rerank)
+
+    client = TestClient(app)
+    response = client.post(
+        "/v1/search",
+        json={
+            "tenant_id": "acme",
+            "query": "Kafka DLQ",
+            "mode": "hybrid",
+            "top_k": 3,
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["mode"] == "hybrid"
+    assert response.json()["results"][0]["content"] == "matched"
+    assert captured["tenant_id"] == "acme"
+    assert captured["query"] == "Kafka DLQ"
+    assert captured["embedding"] == [0.1, 0.2]
+    assert captured["top_k"] == 3
+
+
+def test_search_vector(monkeypatch: Any) -> None:
+    captured: dict[str, object] = {}
+
+    async def fake_vector(
+        session: object,
+        embedding: list[float],
+        tenant_id: str | None = None,
+        limit: int = 5,
+    ) -> list[RetrievalResult]:
+        captured["tenant_id"] = tenant_id
+        captured["embedding"] = embedding
+        captured["limit"] = limit
+        return [_result("one"), _result("two")]
+
+    monkeypatch.setattr("app.api.search.embed_query", lambda query: [0.3])
+    monkeypatch.setattr("app.api.search.retrieve_vector", fake_vector)
+
+    client = TestClient(app)
+    response = client.post(
+        "/v1/search",
+        json={
+            "tenant_id": "acme",
+            "query": "Kafka",
+            "mode": "vector",
+            "top_k": 1,
+        },
+    )
+
+    assert response.status_code == 200
+    assert [item["content"] for item in response.json()["results"]] == ["one"]
+    assert captured == {"tenant_id": "acme", "embedding": [0.3], "limit": 1}
+
+
+def test_search_validation() -> None:
+    client = TestClient(app)
+    response = client.post(
+        "/v1/search",
+        json={"tenant_id": "", "query": "", "mode": "hybrid"},
+    )
+
+    assert response.status_code == 422

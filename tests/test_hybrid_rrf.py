@@ -65,12 +65,20 @@ async def test_retrieve_hybrid_passes_candidate_k_and_fuses(
     limits: list[tuple[str, int]] = []
 
     async def fake_vector(
-        session: object, query_embedding: list[float], limit: int
+        session: object,
+        query_embedding: list[float],
+        limit: int,
+        tenant_id: str | None = None,
     ) -> list[_Candidate]:
         limits.append(("vector", limit))
         return [shared, *vec_only]
 
-    async def fake_bm25(session: object, query_text: str, limit: int) -> list[_Candidate]:
+    async def fake_bm25(
+        session: object,
+        query_text: str,
+        limit: int,
+        tenant_id: str | None = None,
+    ) -> list[_Candidate]:
         limits.append(("bm25", limit))
         return [shared, *bm25_only]
 

@@ -3,7 +3,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
-from app.api import documents
+from app.api import documents, search
 from app.db.session import init_db
 
 
@@ -15,6 +15,7 @@ async def lifespan(_app: FastAPI) -> AsyncGenerator[None]:
 
 app = FastAPI(title="Fault-Tolerant RAG Engine", lifespan=lifespan)
 app.include_router(documents.router)
+app.include_router(search.router)
 
 
 @app.get("/healthz")

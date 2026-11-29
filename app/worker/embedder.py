@@ -20,3 +20,10 @@ def embed_documents(texts: list[str]) -> list[list[float]]:
         for vector in get_model().embed(texts, batch_size=settings.embed_batch_size)
     ]
     return vectors
+
+
+def embed_query(text: str) -> list[float]:
+    vectors = embed_documents([text])
+    if not vectors:
+        raise ValueError("query embedding cannot be empty")
+    return vectors[0]
