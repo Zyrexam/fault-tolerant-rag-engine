@@ -130,3 +130,12 @@ docker compose exec api python benchmarks/agent_recovery_test.py
 * **Storage & Messaging:** Apache Kafka (KRaft mode), MinIO (S3), PostgreSQL 16 (`pgvector` + GIN `tsvector`)
 * **Embeddings & Reranking:** FastEmbed (`bge-small-en-v1.5` + `ms-marco-MiniLM-L-6-v2` ONNX)
 * **Containerization:** Docker & Docker Compose
+
+---
+
+## Credits
+
+Retrieval and evaluation design adapted from
+[py-rag-engine](https://github.com/enoquesousa/py-rag-engine) by Enoque Sousa,
+licensed under the MIT License. Any ported source keeps its upstream notice in
+`NOTICE`.
