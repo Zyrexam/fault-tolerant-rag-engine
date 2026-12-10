@@ -7,6 +7,9 @@ AGENTS.md
 # Secrets (compose reads .env; .env.example is the tracked template)
 .env
 
+# Read-only upstream checkout used for porting
+base/
+
 # Python
 __pycache__/
 *.py[cod]
