@@ -4,7 +4,7 @@ from collections.abc import Sequence
 from typing import TypedDict
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import func, literal_column, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
@@ -48,8 +48,14 @@ async def _bm25_candidates(
     limit: int,
     tenant_id: str | None = None,
 ) -> list[_Candidate]:
-    score = func.ts_rank_cd(DocumentChunk.search_tsv, func.plainto_tsquery(query_text))
-    statement = select(DocumentChunk.id, DocumentChunk.content, score)
+    if not query_text.strip():
+        return []
+    # Must match the language of the generated search_tsv column.
+    tsquery = func.websearch_to_tsquery(literal_column("'english'"), query_text)
+    score = func.ts_rank_cd(DocumentChunk.search_tsv, tsquery)
+    statement = select(DocumentChunk.id, DocumentChunk.content, score).where(
+        DocumentChunk.search_tsv.op("@@")(tsquery)
+    )
     if tenant_id is not None:
         statement = statement.where(DocumentChunk.tenant_id == tenant_id)
     result = await session.execute(statement.order_by(score.desc()).limit(limit))
