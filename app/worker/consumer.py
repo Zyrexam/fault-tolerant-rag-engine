@@ -147,3 +147,7 @@ async def run() -> None:
             await consumer.commit()
     finally:
         await consumer.stop()
+
+
+if __name__ == "__main__":
+    asyncio.run(run())

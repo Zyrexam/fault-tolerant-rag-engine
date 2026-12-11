@@ -7,3 +7,9 @@ __pycache__
 .mypy_cache
 .ruff_cache
 .pytest_cache
+base
+.worktrees
+.github
+docs
+AGENTS.md
+decisions.tsv
