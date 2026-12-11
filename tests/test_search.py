@@ -75,7 +75,7 @@ def test_search_vector(monkeypatch: Any) -> None:
         captured["tenant_id"] = tenant_id
         captured["embedding"] = embedding
         captured["limit"] = limit
-        return [_result("one"), _result("two")]
+        return [_result("one"), _result("two")][:limit]
 
     monkeypatch.setattr("app.api.search.embed_query", lambda query: [0.3])
     monkeypatch.setattr("app.api.search.retrieve_vector", fake_vector)

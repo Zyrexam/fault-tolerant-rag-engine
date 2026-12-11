@@ -46,7 +46,6 @@ async def search(
             tenant_id=request.tenant_id,
             limit=request.top_k,
         )
-        results = results[: request.top_k]
     else:
         results = await retrieve_hybrid(
             session,
