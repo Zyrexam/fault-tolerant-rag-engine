@@ -1,8 +1,10 @@
+import re
 from collections.abc import Sequence
 
 from app.agent.llm_client import AgentLLM
 
 MAX_SUB_QUERIES = 3
+_LIST_PREFIX = re.compile(r"^\s*(?:[-*]|\d+[.)])\s+")
 
 _DECOMPOSE_SYSTEM = (
     "You decompose a question into at most 3 independent sub-queries that a "
@@ -22,7 +24,7 @@ def _parse_lines(raw: str) -> list[str]:
     seen: set[str] = set()
     out: list[str] = []
     for line in raw.splitlines():
-        cleaned = line.strip().lstrip("-*0123456789. )").strip()
+        cleaned = _LIST_PREFIX.sub("", line).strip()
         key = cleaned.lower()
         if cleaned and key not in seen:
             seen.add(key)
