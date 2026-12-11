@@ -63,6 +63,8 @@ async def process_message(payload: dict[str, Any]) -> None:
         document = await session.get(Document, document_id)
         if document is None:
             raise ValueError(f"no document {document_id}")
+        if document.status == DocumentStatus.COMPLETED:
+            return
         await session.execute(
             update(Document)
             .where(Document.id == document_id)

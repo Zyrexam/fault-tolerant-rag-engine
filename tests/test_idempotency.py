@@ -162,6 +162,39 @@ async def test_upload_dedup_finds_existing_document(session: AsyncSession) -> No
     assert await _find_by_sha(session, "other", document.content_sha256) is None
 
 
+async def test_replay_of_a_completed_document_is_a_noop(
+    db: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    factory = async_sessionmaker(db, expire_on_commit=False)
+    async with factory() as session:
+        document = make_document(status=DocumentStatus.COMPLETED)
+        session.add(document)
+        await session.flush()
+        job = IngestionJob(document_id=document.id)
+        session.add(job)
+        await session.commit()
+        payload = {
+            "document_id": str(document.id),
+            "job_id": str(job.job_id),
+            "tenant_id": "acme",
+            "minio_key": "acme/guide.md",
+        }
+
+    async def forbidden(*args: object) -> object:
+        raise AssertionError("a completed document must not be processed again")
+
+    monkeypatch.setattr(consumer, "_download", forbidden)
+    monkeypatch.setattr(consumer, "embed_documents", forbidden)
+    monkeypatch.setattr(consumer, "session_factory", factory)
+
+    await consumer.process_message(payload)
+
+    async with factory() as session:
+        stored = await session.get(Document, document.id)
+        assert stored is not None
+        assert stored.status == DocumentStatus.COMPLETED
+
+
 async def test_attempt_count_increments_on_failure_and_success(
     db: AsyncEngine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
