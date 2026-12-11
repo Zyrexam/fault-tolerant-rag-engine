@@ -43,12 +43,16 @@ def _get_minio() -> Minio:
     )
 
 
-async def _download(minio_key: str) -> bytes:
+def _read_object(minio_key: str) -> bytes:
     reader = _get_minio().get_object(settings.minio_bucket, minio_key)
     try:
         return reader.read()
     finally:
         reader.close()
+
+
+async def _download(minio_key: str) -> bytes:
+    return await asyncio.to_thread(_read_object, minio_key)
 
 
 async def process_message(payload: dict[str, Any]) -> None:
@@ -63,12 +67,15 @@ async def process_message(payload: dict[str, Any]) -> None:
             .where(Document.id == document_id)
             .values(status=DocumentStatus.PROCESSING)
         )
+        job = await session.get(IngestionJob, uuid.UUID(payload["job_id"]))
+        if job is not None:
+            job.attempt_count += 1
         await session.commit()
 
     data = await _download(payload["minio_key"])
-    text = parse_to_text(data, document.filename)
-    chunks = chunk_text(text)
-    vectors = embed_documents(chunks)
+    text = await asyncio.to_thread(parse_to_text, data, document.filename)
+    chunks = await asyncio.to_thread(chunk_text, text)
+    vectors = await asyncio.to_thread(embed_documents, chunks)
 
     rows = [
         {
@@ -96,10 +103,6 @@ async def process_message(payload: dict[str, Any]) -> None:
         if document is not None:
             document.chunk_count = len(rows)
             document.status = DocumentStatus.COMPLETED
-
-        job = await session.get(IngestionJob, uuid.UUID(payload["job_id"]))
-        if job is not None:
-            job.attempt_count += 1
 
         await session.commit()
 

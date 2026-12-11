@@ -1,4 +1,5 @@
 import os
+import threading
 import uuid
 from collections.abc import AsyncIterator
 
@@ -89,7 +90,10 @@ async def test_worker_replay_does_not_duplicate_chunks(
     async def fake_download(minio_key: str) -> bytes:
         return data
 
+    embed_threads: list[threading.Thread] = []
+
     def fake_embed(texts: list[str]) -> list[list[float]]:
+        embed_threads.append(threading.current_thread())
         zero_tail = [0.0] * (settings.embed_dim - 1)
         return [[float(index + 1), *zero_tail] for index, _ in enumerate(texts)]
 
@@ -140,6 +144,9 @@ async def test_worker_replay_does_not_duplicate_chunks(
 
     assert snapshots[0] == snapshots[1]
     assert len(snapshots[0]) == expected
+    assert embed_threads and all(
+        thread is not threading.main_thread() for thread in embed_threads
+    )
 
 
 async def test_upload_dedup_finds_existing_document(session: AsyncSession) -> None:
@@ -153,3 +160,56 @@ async def test_upload_dedup_finds_existing_document(session: AsyncSession) -> No
 
     assert await _find_by_sha(session, "acme", "b" * 64) is None
     assert await _find_by_sha(session, "other", document.content_sha256) is None
+
+
+async def test_attempt_count_increments_on_failure_and_success(
+    db: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data = DOC_TEXT.encode()
+
+    async def fake_download(minio_key: str) -> bytes:
+        return data
+
+    calls = {"n": 0}
+
+    def flaky_embed(texts: list[str]) -> list[list[float]]:
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise RuntimeError("transient")
+        zero_tail = [0.0] * (settings.embed_dim - 1)
+        return [[1.0, *zero_tail] for _ in texts]
+
+    monkeypatch.setattr(consumer, "_download", fake_download)
+    monkeypatch.setattr(consumer, "embed_documents", flaky_embed)
+    monkeypatch.setattr(
+        consumer, "session_factory", async_sessionmaker(db, expire_on_commit=False)
+    )
+
+    async with async_sessionmaker(db, expire_on_commit=False)() as session:
+        document = make_document()
+        session.add(document)
+        await session.flush()
+        job = IngestionJob(document_id=document.id)
+        session.add(job)
+        await session.commit()
+        payload = {
+            "document_id": str(document.id),
+            "job_id": str(job.job_id),
+            "tenant_id": "acme",
+            "minio_key": "acme/guide.md",
+        }
+
+    with pytest.raises(RuntimeError, match="transient"):
+        await consumer.process_message(payload)
+
+    async with async_sessionmaker(db, expire_on_commit=False)() as session:
+        stored = await session.get(IngestionJob, uuid.UUID(payload["job_id"]))
+        assert stored is not None
+        assert stored.attempt_count == 1
+
+    await consumer.process_message(payload)
+
+    async with async_sessionmaker(db, expire_on_commit=False)() as session:
+        stored = await session.get(IngestionJob, uuid.UUID(payload["job_id"]))
+        assert stored is not None
+        assert stored.attempt_count == 2
