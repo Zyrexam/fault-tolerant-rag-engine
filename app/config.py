@@ -37,7 +37,7 @@ class Settings(BaseSettings):
     candidate_k: int = 20
     fusion_k: int = 15
     top_k: int = 5
-    min_rerank_score: float = 0.0
+    min_rerank_score: float = -10.0
 
     @model_validator(mode="after")
     def _overlap_within_chunk(self) -> Self:

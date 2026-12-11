@@ -108,6 +108,38 @@ def test_search_validation() -> None:
     assert response.status_code == 422
 
 
+async def test_search_hybrid_keeps_a_low_but_relevant_score(monkeypatch: Any) -> None:
+    async def fake_hybrid(
+        session: object,
+        embedding: list[float],
+        query: str,
+        tenant_id: str | None = None,
+    ) -> list[RetrievalResult]:
+        return [_result("weak-but-real")]
+
+    async def low_rerank(
+        query: str,
+        results: list[RetrievalResult],
+        top_k: int = 5,
+        encoder: object | None = None,
+    ) -> list[RetrievalResult]:
+        return [{**result, "rerank_score": -9.8} for result in results]
+
+    monkeypatch.setattr("app.api.search.embed_query", lambda query: [0.1])
+    monkeypatch.setattr("app.api.search.retrieve_hybrid", fake_hybrid)
+    monkeypatch.setattr("app.api.search.rerank", low_rerank)
+
+    response = TestClient(app).post(
+        "/v1/search",
+        json={"tenant_id": "acme", "query": "rrf constant", "mode": "hybrid"},
+    )
+
+    body = response.json()
+    assert body["found"] is True
+    assert body["confidence"] == -9.8
+    assert [result["content"] for result in body["results"]] == ["weak-but-real"]
+
+
 async def test_search_hybrid_gates_below_threshold(monkeypatch: Any) -> None:
     async def fake_hybrid(
         session: object,
