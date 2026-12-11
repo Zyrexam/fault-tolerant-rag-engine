@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import settings
 from app.db.models import Document, DocumentStatus, IngestionJob
 from app.db.session import session_factory
+from app.metrics import UPLOADS
 
 router = APIRouter(prefix="/v1")
 
@@ -127,6 +128,7 @@ async def _handle_existing(
     response: Response, session: AsyncSession, existing: Document
 ) -> UploadResponse | DeduplicatedResponse:
     if existing.status == DocumentStatus.COMPLETED:
+        UPLOADS.labels("deduplicated").inc()
         response.status_code = 200
         return _duplicate_response()
 
@@ -144,11 +146,13 @@ async def _handle_existing(
             }
         )
         await session.commit()
+        UPLOADS.labels("retried").inc()
         return UploadResponse(
             job_id=str(retry_job.job_id), document_id=str(existing.id), status="RETRYING"
         )
 
     job = await _latest_job(session, existing.id)
+    UPLOADS.labels("in_progress").inc()
     return UploadResponse(
         job_id=str(job.job_id) if job is not None else "",
         document_id=str(existing.id),
@@ -203,6 +207,7 @@ async def upload_document(
                 "minio_key": key,
             }
         )
+        UPLOADS.labels("queued").inc()
         return UploadResponse(job_id=str(job.job_id), document_id=str(document.id))
 
 

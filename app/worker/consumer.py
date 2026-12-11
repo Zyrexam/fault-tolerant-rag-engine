@@ -12,6 +12,7 @@ from sqlalchemy.dialects.postgresql import insert
 from app.config import settings
 from app.db.models import Document, DocumentChunk, DocumentStatus, IngestionJob
 from app.db.session import session_factory
+from app.metrics import WORKER
 from app.worker.embedder import embed_documents
 from app.worker.parser import ParseError, chunk_text, parse_to_text
 
@@ -130,13 +131,16 @@ async def process_with_retry(payload: dict[str, Any]) -> None:
     for attempt in range(attempts):
         try:
             await process_message(payload)
+            WORKER.labels("processed").inc()
             return
         except ParseError as exc:
             await send_to_dlq(payload, exc)
+            WORKER.labels("dlq").inc()
             return
         except Exception as exc:
             if attempt + 1 >= attempts:
                 await send_to_dlq(payload, exc)
+                WORKER.labels("dlq").inc()
                 return
             await asyncio.sleep(RETRY_BACKOFFS[attempt])
 

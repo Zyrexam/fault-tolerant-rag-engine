@@ -12,6 +12,7 @@ from app.agent.retrieval import RetrieveFn, multi_query_rrf
 from app.agent.steps import decompose_query, synthesize_answer, verify_facts
 from app.config import settings
 from app.db.models import AgentRun, AgentStep, RunStatus, StepStatus
+from app.metrics import AGENT_STEPS
 
 
 @dataclass(frozen=True)
@@ -124,6 +125,7 @@ class AgentExecutor:
             if checkpoint is not None:
                 state.update(checkpoint.output)
                 replayed += 1
+                AGENT_STEPS.labels("replayed").inc()
                 continue
 
             step_input = self._step_input(step, run, state)
@@ -133,6 +135,7 @@ class AgentExecutor:
                     raise RuntimeError(f"injected failure at step {step.index}")
                 output = await self._run_step(step, run, state)
             except Exception as exc:
+                AGENT_STEPS.labels("failed").inc()
                 await self.store.save_step(
                     run_id,
                     step.index,
@@ -157,6 +160,7 @@ class AgentExecutor:
                 (time.perf_counter() - started) * 1000,
                 RunProgress(RunStatus.RUNNING, None, total, replayed),
             )
+            AGENT_STEPS.labels("executed").inc()
             state.update(output)
 
         answer = state.get("answer")

@@ -5,6 +5,7 @@ from typing import Any
 
 from fastapi import Response, UploadFile
 from fastapi.testclient import TestClient
+from prometheus_client import REGISTRY
 
 from app.api import documents
 from app.db.models import Document, DocumentStatus, IngestionJob
@@ -131,12 +132,25 @@ async def test_reupload_of_a_completed_document_skips_storage_and_kafka(
     _forbid_writes(monkeypatch, published)
 
     response = Response()
+    before = (
+        REGISTRY.get_sample_value(
+            "rag_uploads_total", {"outcome": "deduplicated"}
+        )
+        or 0.0
+    )
     result = await documents.upload_document(response, tenant_id="acme", file=_upload())
 
     assert response.status_code == 200
     assert result.model_dump() == {"status": "DEDUPLICATED", "embeddings_skipped": True}
     assert session.added == []
     assert published == []
+    after = (
+        REGISTRY.get_sample_value(
+            "rag_uploads_total", {"outcome": "deduplicated"}
+        )
+        or 0.0
+    )
+    assert after == before + 1
 
 
 async def test_reupload_of_a_failed_document_retries_it(monkeypatch: Any) -> None:
