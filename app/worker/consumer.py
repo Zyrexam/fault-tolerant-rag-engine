@@ -18,12 +18,19 @@ from app.worker.parser import ParseError, chunk_text, parse_to_text
 RETRY_BACKOFFS = [1, 2, 4]
 
 _producer: AIOKafkaProducer | None = None
+_producer_lock = asyncio.Lock()
 
 
-def _get_producer() -> AIOKafkaProducer:
+async def _get_producer() -> AIOKafkaProducer:
     global _producer
     if _producer is None:
-        _producer = AIOKafkaProducer(bootstrap_servers=settings.kafka_bootstrap, acks="all")
+        async with _producer_lock:
+            if _producer is None:
+                producer = AIOKafkaProducer(
+                    bootstrap_servers=settings.kafka_bootstrap, acks="all"
+                )
+                await producer.start()
+                _producer = producer
     return _producer
 
 
@@ -98,7 +105,8 @@ async def process_message(payload: dict[str, Any]) -> None:
 
 
 async def send_to_dlq(payload: dict[str, Any], exc: BaseException) -> None:
-    await _get_producer().send_and_wait(
+    producer = await _get_producer()
+    await producer.send_and_wait(
         settings.kafka_dlq_topic,
         value=json.dumps(
             {"payload": payload, "error": "".join(traceback.format_exception(exc))}

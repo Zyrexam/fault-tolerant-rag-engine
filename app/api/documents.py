@@ -25,6 +25,7 @@ _CHUNK_BYTES = 1 << 20
 
 _minio: Minio | None = None
 _producer: AIOKafkaProducer | None = None
+_producer_lock = asyncio.Lock()
 
 
 class UploadResponse(BaseModel):
@@ -62,10 +63,16 @@ def _get_minio() -> Minio:
     return _minio
 
 
-def _get_producer() -> AIOKafkaProducer:
+async def _get_producer() -> AIOKafkaProducer:
     global _producer
     if _producer is None:
-        _producer = AIOKafkaProducer(bootstrap_servers=settings.kafka_bootstrap, acks="all")
+        async with _producer_lock:
+            if _producer is None:
+                producer = AIOKafkaProducer(
+                    bootstrap_servers=settings.kafka_bootstrap, acks="all"
+                )
+                await producer.start()
+                _producer = producer
     return _producer
 
 
@@ -97,7 +104,7 @@ def _upload_to_minio(upload: UploadFile, key: str) -> None:
 
 
 async def _publish(payload: dict[str, str]) -> None:
-    producer = _get_producer()
+    producer = await _get_producer()
     await producer.send_and_wait(settings.kafka_ingest_topic, value=json.dumps(payload).encode())
 
 
