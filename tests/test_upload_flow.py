@@ -26,8 +26,8 @@ class _ScalarResult:
 
 
 class _RecordingSession:
-    def __init__(self, existing: Document | None = None) -> None:
-        self.existing = existing
+    def __init__(self, *results: Any) -> None:
+        self.results = list(results)
         self.added: list[object] = []
 
     def add(self, obj: object) -> None:
@@ -40,9 +40,11 @@ class _RecordingSession:
         for obj in self.added:
             if isinstance(obj, Document) and obj.id is None:
                 obj.id = uuid.uuid4()
+            if isinstance(obj, IngestionJob) and obj.job_id is None:
+                obj.job_id = uuid.uuid4()
 
     async def execute(self, statement: Any) -> _ScalarResult:
-        return _ScalarResult(self.existing)
+        return _ScalarResult(self.results.pop(0) if self.results else None)
 
     async def commit(self) -> None:
         for obj in self.added:
@@ -70,15 +72,26 @@ def _upload() -> UploadFile:
     return UploadFile(filename="notes.txt", file=io.BytesIO(CONTENT))
 
 
-def _completed_document() -> Document:
+def _document(status: DocumentStatus = DocumentStatus.COMPLETED) -> Document:
     return Document(
         id=uuid.uuid4(),
         tenant_id="acme",
         content_sha256=SHA,
         filename="notes.txt",
         minio_object_key=f"acme/{SHA}.txt",
-        status=DocumentStatus.COMPLETED,
+        status=status,
     )
+
+
+def _forbid_writes(monkeypatch: Any, published: list[dict[str, str]]) -> None:
+    def forbidden(*args: object) -> None:
+        raise AssertionError("existing document must not be written to MinIO")
+
+    async def record(payload: dict[str, str]) -> None:
+        published.append(payload)
+
+    monkeypatch.setattr(documents, "_upload_to_minio", forbidden)
+    monkeypatch.setattr(documents, "_publish", record)
 
 
 async def test_upload_creates_a_job_for_the_flushed_document(monkeypatch: Any) -> None:
@@ -112,17 +125,10 @@ async def test_upload_creates_a_job_for_the_flushed_document(monkeypatch: Any) -
 async def test_reupload_of_a_completed_document_skips_storage_and_kafka(
     monkeypatch: Any,
 ) -> None:
-    session = _RecordingSession(existing=_completed_document())
+    session = _RecordingSession(_document())
     monkeypatch.setattr(documents, "session_factory", lambda: _SessionContext(session))
-
-    def forbidden(*args: object) -> None:
-        raise AssertionError("deduplicated upload must not write to MinIO")
-
-    async def forbidden_publish(payload: dict[str, str]) -> None:
-        raise AssertionError("deduplicated upload must not publish to Kafka")
-
-    monkeypatch.setattr(documents, "_upload_to_minio", forbidden)
-    monkeypatch.setattr(documents, "_publish", forbidden_publish)
+    published: list[dict[str, str]] = []
+    _forbid_writes(monkeypatch, published)
 
     response = Response()
     result = await documents.upload_document(response, tenant_id="acme", file=_upload())
@@ -130,6 +136,51 @@ async def test_reupload_of_a_completed_document_skips_storage_and_kafka(
     assert response.status_code == 200
     assert result.model_dump() == {"status": "DEDUPLICATED", "embeddings_skipped": True}
     assert session.added == []
+    assert published == []
+
+
+async def test_reupload_of_a_failed_document_retries_it(monkeypatch: Any) -> None:
+    failed = _document(DocumentStatus.FAILED_DLQ)
+    session = _RecordingSession(failed)
+    monkeypatch.setattr(documents, "session_factory", lambda: _SessionContext(session))
+    monkeypatch.setattr(documents, "_upload_to_minio", lambda upload, key: None)
+    published: list[dict[str, str]] = []
+
+    async def record(payload: dict[str, str]) -> None:
+        published.append(payload)
+
+    monkeypatch.setattr(documents, "_publish", record)
+
+    response = Response()
+    result = await documents.upload_document(response, tenant_id="acme", file=_upload())
+
+    assert isinstance(result, documents.UploadResponse)
+    assert result.status == "RETRYING"
+    assert result.document_id == str(failed.id)
+    assert failed.status == DocumentStatus.PENDING
+    assert published[0]["minio_key"] == failed.minio_object_key
+    assert any(isinstance(obj, IngestionJob) for obj in session.added)
+
+
+async def test_reupload_of_a_pending_document_reports_its_real_status(
+    monkeypatch: Any,
+) -> None:
+    pending = _document(DocumentStatus.PENDING)
+    job = IngestionJob(
+        job_id=uuid.uuid4(), document_id=pending.id, attempt_count=0, error_message=None
+    )
+    session = _RecordingSession(pending, job)
+    monkeypatch.setattr(documents, "session_factory", lambda: _SessionContext(session))
+    published: list[dict[str, str]] = []
+    _forbid_writes(monkeypatch, published)
+
+    result = await documents.upload_document(Response(), tenant_id="acme", file=_upload())
+
+    assert isinstance(result, documents.UploadResponse)
+    assert result.status == "PENDING"
+    assert result.job_id == str(job.job_id)
+    assert session.added == []
+    assert published == []
 
 
 def test_upload_rejects_an_unsupported_extension() -> None:

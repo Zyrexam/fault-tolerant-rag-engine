@@ -31,6 +31,7 @@ _producer_lock = asyncio.Lock()
 class UploadResponse(BaseModel):
     job_id: str
     document_id: str
+    status: str = "QUEUED"
 
 
 class DeduplicatedResponse(BaseModel):
@@ -112,6 +113,49 @@ def _duplicate_response() -> DeduplicatedResponse:
     return DeduplicatedResponse(status="DEDUPLICATED", embeddings_skipped=True)
 
 
+async def _latest_job(session: AsyncSession, document_id: UUID) -> IngestionJob | None:
+    result = await session.execute(
+        select(IngestionJob)
+        .where(IngestionJob.document_id == document_id)
+        .order_by(IngestionJob.updated_at.desc())
+        .limit(1)
+    )
+    return result.scalars().first()
+
+
+async def _handle_existing(
+    response: Response, session: AsyncSession, existing: Document
+) -> UploadResponse | DeduplicatedResponse:
+    if existing.status == DocumentStatus.COMPLETED:
+        response.status_code = 200
+        return _duplicate_response()
+
+    if existing.status == DocumentStatus.FAILED_DLQ:
+        existing.status = DocumentStatus.PENDING
+        retry_job = IngestionJob(document_id=existing.id)
+        session.add(retry_job)
+        await session.flush()
+        await _publish(
+            {
+                "job_id": str(retry_job.job_id),
+                "document_id": str(existing.id),
+                "tenant_id": existing.tenant_id,
+                "minio_key": existing.minio_object_key,
+            }
+        )
+        await session.commit()
+        return UploadResponse(
+            job_id=str(retry_job.job_id), document_id=str(existing.id), status="RETRYING"
+        )
+
+    job = await _latest_job(session, existing.id)
+    return UploadResponse(
+        job_id=str(job.job_id) if job is not None else "",
+        document_id=str(existing.id),
+        status=existing.status.value,
+    )
+
+
 @router.post("/documents", status_code=202)
 async def upload_document(
     response: Response,
@@ -126,9 +170,8 @@ async def upload_document(
 
     async with session_factory() as session:
         existing = await _find_by_sha(session, tenant_id, sha)
-        if existing is not None and existing.status == DocumentStatus.COMPLETED:
-            response.status_code = 200
-            return _duplicate_response()
+        if existing is not None:
+            return await _handle_existing(response, session, existing)
 
         key = f"{tenant_id}/{sha}{ext}"
         await asyncio.to_thread(_upload_to_minio, file, key)
@@ -147,10 +190,10 @@ async def upload_document(
             await session.commit()
         except IntegrityError:
             await session.rollback()
-            if await _find_by_sha(session, tenant_id, sha) is None:
+            winner = await _find_by_sha(session, tenant_id, sha)
+            if winner is None:
                 raise
-            response.status_code = 200
-            return _duplicate_response()
+            return await _handle_existing(response, session, winner)
 
         await _publish(
             {
