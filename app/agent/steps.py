@@ -5,6 +5,7 @@ from app.agent.llm_client import AgentLLM
 
 MAX_SUB_QUERIES = 3
 _LIST_PREFIX = re.compile(r"^\s*(?:[-*]|\d+[.)])\s+")
+_CITATION = re.compile(r"\[(\d+)\]")
 
 _DECOMPOSE_SYSTEM = (
     "You decompose a question into at most 3 independent sub-queries that a "
@@ -59,6 +60,16 @@ async def verify_facts(llm: AgentLLM, query: str, contexts: Sequence[str]) -> st
     return raw.strip()
 
 
+def _sanitize_citations(text: str, context_count: int) -> str:
+    kept = _CITATION.sub(
+        lambda match: match.group(0)
+        if 1 <= int(match.group(1)) <= context_count
+        else "",
+        text,
+    )
+    return re.sub(r"[ \t]{2,}", " ", kept).strip()
+
+
 async def synthesize_answer(
     llm: AgentLLM, query: str, contexts: Sequence[str], verification: str
 ) -> str:
@@ -74,4 +85,4 @@ async def synthesize_answer(
             },
         ]
     )
-    return raw.strip()
+    return _sanitize_citations(raw.strip(), len(contexts))

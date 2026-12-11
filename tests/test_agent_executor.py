@@ -213,6 +213,16 @@ async def test_postgres_store_saves_step_and_run_in_one_transaction() -> None:
     assert session.commits == 1
 
 
+async def test_out_of_range_citations_are_not_stored() -> None:
+    llm = ScriptedLLM(["sub one", "OK", "The answer is [99]."])
+    executor = AgentExecutor(MemoryStore(), llm, make_retrieve([]))
+
+    outcome = await executor.start("acme", "q")
+
+    assert outcome.answer is not None
+    assert "[99]" not in outcome.answer
+
+
 def test_multi_query_rrf_boosts_documents_in_several_lists() -> None:
     fused = multi_query_rrf([["a", "b"], ["b", "c"]], rrf_k=60, top_k=3)
 
