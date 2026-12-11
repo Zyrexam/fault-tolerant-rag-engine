@@ -132,10 +132,3 @@ docker compose exec api python benchmarks/agent_recovery_test.py
 * **Containerization:** Docker & Docker Compose
 
 ---
-
-## Credits
-
-Retrieval and evaluation design adapted from
-[py-rag-engine](https://github.com/enoquesousa/py-rag-engine) by Enoque Sousa,
-licensed under the MIT License. Any ported source keeps its upstream notice in
-`NOTICE`.
