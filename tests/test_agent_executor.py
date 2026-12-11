@@ -4,9 +4,16 @@ from typing import Any
 
 import pytest
 
-from app.agent.executor import AgentExecutor, RunRecord, StepRecord
+from app.agent.executor import (
+    AgentExecutor,
+    PostgresCheckpointStore,
+    RunProgress,
+    RunRecord,
+    StepRecord,
+)
 from app.agent.llm_client import AgentLLM
 from app.agent.retrieval import RetrieveFn, multi_query_rrf
+from app.agent.steps import _parse_lines
 from app.db.models import RunStatus, StepStatus
 
 
@@ -52,27 +59,21 @@ class MemoryStore:
         output_json: dict[str, Any],
         status: StepStatus,
         duration_ms: float,
+        progress: RunProgress,
     ) -> None:
         if status == StepStatus.COMPLETED:
             self.steps[(run_id, step_index)] = StepRecord(step_index, output_json)
         else:
             self.failed_steps.add((run_id, step_index))
+        await self.update_run(run_id, progress)
 
-    async def update_run(
-        self,
-        run_id: uuid.UUID,
-        *,
-        status: RunStatus,
-        final_answer: str | None,
-        total_llm_calls: int,
-        saved_llm_calls: int,
-    ) -> None:
+    async def update_run(self, run_id: uuid.UUID, progress: RunProgress) -> None:
         self.runs[run_id] = replace(
             self.runs[run_id],
-            status=status,
-            final_answer=final_answer,
-            total_llm_calls=total_llm_calls,
-            saved_llm_calls=saved_llm_calls,
+            status=progress.status,
+            final_answer=progress.final_answer,
+            total_llm_calls=progress.total_llm_calls,
+            saved_llm_calls=progress.saved_llm_calls,
         )
 
 
@@ -128,6 +129,28 @@ async def test_failed_run_resumes_without_replaying_completed_steps() -> None:
     assert len(retrieve_calls) == 2
 
 
+async def test_repeated_resumes_do_not_inflate_saved_calls() -> None:
+    store = MemoryStore()
+    llm = ScriptedLLM(["sub one", "OK", "final answer"])
+    executor = AgentExecutor(store, llm, make_retrieve([]), fail_at_step=2)
+
+    with pytest.raises(RuntimeError):
+        await executor.start("acme", "q")
+    run_id = next(iter(store.runs))
+
+    executor.fail_at_step = 3
+    with pytest.raises(RuntimeError):
+        await executor.resume(run_id)
+
+    executor.fail_at_step = None
+    outcome = await executor.resume(run_id)
+
+    assert outcome.status == RunStatus.COMPLETED
+    assert outcome.total_llm_calls == 3
+    assert outcome.saved_llm_calls == 3
+    assert store.runs[run_id].saved_llm_calls == 3
+
+
 async def test_resume_completed_run_makes_no_new_calls() -> None:
     store = MemoryStore()
     llm = ScriptedLLM(["sub one", "OK", "final answer"])
@@ -148,6 +171,48 @@ async def test_resume_unknown_run_raises() -> None:
         await executor.resume(uuid.uuid4())
 
 
+class _StoreSession:
+    def __init__(self) -> None:
+        self.statements: list[Any] = []
+        self.commits = 0
+
+    async def execute(self, statement: Any) -> None:
+        self.statements.append(statement)
+
+    async def commit(self) -> None:
+        self.commits += 1
+
+
+class _StoreSessionContext:
+    def __init__(self, session: _StoreSession) -> None:
+        self._session = session
+
+    async def __aenter__(self) -> _StoreSession:
+        return self._session
+
+    async def __aexit__(self, *exc: object) -> None:
+        return None
+
+
+async def test_postgres_store_saves_step_and_run_in_one_transaction() -> None:
+    session = _StoreSession()
+    store = PostgresCheckpointStore(lambda: _StoreSessionContext(session))  # type: ignore[arg-type]
+
+    await store.save_step(
+        uuid.uuid4(),
+        0,
+        "decompose_query",
+        {"query": "q"},
+        {"sub_queries": ["a"]},
+        StepStatus.COMPLETED,
+        1.0,
+        RunProgress(RunStatus.RUNNING, None, 1, 0),
+    )
+
+    assert len(session.statements) == 2
+    assert session.commits == 1
+
+
 def test_multi_query_rrf_boosts_documents_in_several_lists() -> None:
     fused = multi_query_rrf([["a", "b"], ["b", "c"]], rrf_k=60, top_k=3)
 
@@ -161,3 +226,11 @@ def test_multi_query_rrf_limits_and_validates() -> None:
         multi_query_rrf([], rrf_k=0)
     with pytest.raises(ValueError):
         multi_query_rrf([], top_k=0)
+
+
+def test_sub_query_parser_keeps_leading_numbers() -> None:
+    assert _parse_lines("1. sub one\n- sub two\n2024 revenue?") == [
+        "sub one",
+        "sub two",
+        "2024 revenue?",
+    ]

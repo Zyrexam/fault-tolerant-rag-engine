@@ -3,7 +3,7 @@ import uuid
 from dataclasses import dataclass
 from typing import Any, Protocol
 
-from sqlalchemy import select, update
+from sqlalchemy import Update, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -32,6 +32,14 @@ class StepRecord:
 
 
 @dataclass(frozen=True)
+class RunProgress:
+    status: RunStatus
+    final_answer: str | None
+    total_llm_calls: int
+    saved_llm_calls: int
+
+
+@dataclass(frozen=True)
 class AgentOutcome:
     run_id: uuid.UUID
     status: RunStatus
@@ -55,16 +63,9 @@ class CheckpointStore(Protocol):
         output_json: dict[str, Any],
         status: StepStatus,
         duration_ms: float,
+        progress: RunProgress,
     ) -> None: ...
-    async def update_run(
-        self,
-        run_id: uuid.UUID,
-        *,
-        status: RunStatus,
-        final_answer: str | None,
-        total_llm_calls: int,
-        saved_llm_calls: int,
-    ) -> None: ...
+    async def update_run(self, run_id: uuid.UUID, progress: RunProgress) -> None: ...
 
 
 @dataclass(frozen=True)
@@ -115,21 +116,14 @@ class AgentExecutor:
             )
 
         total = run.total_llm_calls
-        saved = run.saved_llm_calls
+        replayed = 0
         state: dict[str, Any] = {}
-        await self.store.update_run(
-            run_id,
-            status=RunStatus.RUNNING,
-            final_answer=None,
-            total_llm_calls=total,
-            saved_llm_calls=saved,
-        )
 
         for step in STEPS:
             checkpoint = await self.store.get_completed_step(run_id, step.index)
             if checkpoint is not None:
                 state.update(checkpoint.output)
-                saved += 1
+                replayed += 1
                 continue
 
             step_input = self._step_input(step, run, state)
@@ -147,13 +141,7 @@ class AgentExecutor:
                     {"error": f"{type(exc).__name__}: {exc}"},
                     StepStatus.FAILED,
                     (time.perf_counter() - started) * 1000,
-                )
-                await self.store.update_run(
-                    run_id,
-                    status=RunStatus.FAILED,
-                    final_answer=None,
-                    total_llm_calls=total,
-                    saved_llm_calls=saved,
+                    RunProgress(RunStatus.FAILED, None, total, replayed),
                 )
                 raise
 
@@ -167,18 +155,14 @@ class AgentExecutor:
                 output,
                 StepStatus.COMPLETED,
                 (time.perf_counter() - started) * 1000,
+                RunProgress(RunStatus.RUNNING, None, total, replayed),
             )
             state.update(output)
 
         answer = state.get("answer")
-        await self.store.update_run(
-            run_id,
-            status=RunStatus.COMPLETED,
-            final_answer=answer,
-            total_llm_calls=total,
-            saved_llm_calls=saved,
-        )
-        return AgentOutcome(run_id, RunStatus.COMPLETED, answer, total, saved)
+        progress = RunProgress(RunStatus.COMPLETED, answer, total, replayed)
+        await self.store.update_run(run_id, progress)
+        return AgentOutcome(run_id, progress.status, answer, total, replayed)
 
     async def _run_step(
         self, step: _Step, run: RunRecord, state: dict[str, Any]
@@ -215,6 +199,19 @@ class AgentExecutor:
             "contexts": list(state.get("contexts", [])),
             "verification": state.get("verification", ""),
         }
+
+
+def _run_update(run_id: uuid.UUID, progress: RunProgress) -> Update:
+    return (
+        update(AgentRun)
+        .where(AgentRun.run_id == run_id)
+        .values(
+            status=progress.status,
+            final_answer=progress.final_answer,
+            total_llm_calls=progress.total_llm_calls,
+            saved_llm_calls=progress.saved_llm_calls,
+        )
+    )
 
 
 class PostgresCheckpointStore:
@@ -266,6 +263,7 @@ class PostgresCheckpointStore:
         output_json: dict[str, Any],
         status: StepStatus,
         duration_ms: float,
+        progress: RunProgress,
     ) -> None:
         statement = insert(AgentStep).values(
             run_id=run_id,
@@ -288,28 +286,12 @@ class PostgresCheckpointStore:
         )
         async with self._session_factory() as session:
             await session.execute(statement)
+            await session.execute(_run_update(run_id, progress))
             await session.commit()
 
-    async def update_run(
-        self,
-        run_id: uuid.UUID,
-        *,
-        status: RunStatus,
-        final_answer: str | None,
-        total_llm_calls: int,
-        saved_llm_calls: int,
-    ) -> None:
+    async def update_run(self, run_id: uuid.UUID, progress: RunProgress) -> None:
         async with self._session_factory() as session:
-            await session.execute(
-                update(AgentRun)
-                .where(AgentRun.run_id == run_id)
-                .values(
-                    status=status,
-                    final_answer=final_answer,
-                    total_llm_calls=total_llm_calls,
-                    saved_llm_calls=saved_llm_calls,
-                )
-            )
+            await session.execute(_run_update(run_id, progress))
             await session.commit()
 
 
@@ -319,6 +301,7 @@ __all__ = [
     "AgentOutcome",
     "CheckpointStore",
     "PostgresCheckpointStore",
+    "RunProgress",
     "RunRecord",
     "StepRecord",
 ]
