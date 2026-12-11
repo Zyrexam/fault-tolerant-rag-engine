@@ -133,9 +133,10 @@ async def upload_document(
             minio_object_key=key,
         )
         try:
+            session.add(document)
             await session.flush()
             job = IngestionJob(document_id=document.id)
-            session.add_all([document, job])
+            session.add(job)
             await session.commit()
         except IntegrityError:
             await session.rollback()
