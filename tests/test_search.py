@@ -56,6 +56,8 @@ def test_search_hybrid(monkeypatch: Any) -> None:
 
     assert response.status_code == 200
     assert response.json()["mode"] == "hybrid"
+    assert response.json()["found"] is True
+    assert response.json()["confidence"] == 0.9
     assert response.json()["results"][0]["content"] == "matched"
     assert captured["tenant_id"] == "acme"
     assert captured["query"] == "Kafka DLQ"
@@ -104,3 +106,35 @@ def test_search_validation() -> None:
     )
 
     assert response.status_code == 422
+
+
+async def test_search_hybrid_gates_below_threshold(monkeypatch: Any) -> None:
+    async def fake_hybrid(
+        session: object,
+        embedding: list[float],
+        query: str,
+        tenant_id: str | None = None,
+    ) -> list[RetrievalResult]:
+        return [_result("noise")]
+
+    async def negative_rerank(
+        query: str,
+        results: list[RetrievalResult],
+        top_k: int = 5,
+        encoder: object | None = None,
+    ) -> list[RetrievalResult]:
+        return [{**result, "rerank_score": -11.0} for result in results]
+
+    monkeypatch.setattr("app.api.search.embed_query", lambda query: [0.1])
+    monkeypatch.setattr("app.api.search.retrieve_hybrid", fake_hybrid)
+    monkeypatch.setattr("app.api.search.rerank", negative_rerank)
+
+    response = TestClient(app).post(
+        "/v1/search",
+        json={"tenant_id": "acme", "query": "capital of France", "mode": "hybrid"},
+    )
+
+    body = response.json()
+    assert body["found"] is False
+    assert body["confidence"] == 0.0
+    assert body["results"] == []

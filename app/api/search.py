@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import settings
 from app.db.session import get_session
 from app.retrieval.hybrid import retrieve_hybrid, retrieve_vector
 from app.retrieval.reranker import rerank
@@ -30,6 +31,8 @@ class SearchResult(BaseModel):
 
 class SearchResponse(BaseModel):
     mode: Literal["vector", "hybrid"]
+    found: bool
+    confidence: float
     results: list[SearchResult]
 
 
@@ -46,6 +49,7 @@ async def search(
             tenant_id=request.tenant_id,
             limit=request.top_k,
         )
+        confidence = results[0]["vector_score"] if results else 0.0
     else:
         results = await retrieve_hybrid(
             session,
@@ -54,7 +58,15 @@ async def search(
             tenant_id=request.tenant_id,
         )
         results = await rerank(request.query, results, top_k=request.top_k)
+        results = [
+            result
+            for result in results
+            if result["rerank_score"] >= settings.min_rerank_score
+        ]
+        confidence = results[0]["rerank_score"] if results else 0.0
     return SearchResponse(
         mode=request.mode,
+        found=bool(results),
+        confidence=confidence,
         results=[SearchResult(**result) for result in results],
     )
