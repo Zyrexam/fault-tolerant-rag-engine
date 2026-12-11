@@ -1,0 +1,165 @@
+import uuid
+from dataclasses import replace
+from typing import Any
+
+import pytest
+
+from app.agent.executor import AgentExecutor, RunRecord, StepRecord
+from app.agent.llm_client import AgentLLM
+from app.agent.retrieval import RetrieveFn, multi_query_rrf
+from app.db.models import RunStatus, StepStatus
+
+
+class ScriptedLLM(AgentLLM):
+    def __init__(self, responses: list[str]) -> None:
+        self._responses = list(responses)
+        self.calls: list[list[dict[str, Any]]] = []
+
+    async def complete(self, messages: list[dict[str, Any]]) -> str:
+        self.calls.append(messages)
+        if not self._responses:
+            raise AssertionError("unexpected LLM call")
+        return self._responses.pop(0)
+
+
+class MemoryStore:
+    """In-memory CheckpointStore: the same contract without a database."""
+
+    def __init__(self) -> None:
+        self.runs: dict[uuid.UUID, RunRecord] = {}
+        self.steps: dict[tuple[uuid.UUID, int], StepRecord] = {}
+        self.failed_steps: set[tuple[uuid.UUID, int]] = set()
+
+    async def create_run(self, tenant_id: str, query: str) -> uuid.UUID:
+        run_id = uuid.uuid4()
+        self.runs[run_id] = RunRecord(
+            run_id, tenant_id, query, RunStatus.RUNNING, None, 0, 0
+        )
+        return run_id
+
+    async def get_run(self, run_id: uuid.UUID) -> RunRecord | None:
+        return self.runs.get(run_id)
+
+    async def get_completed_step(
+        self, run_id: uuid.UUID, step_index: int
+    ) -> StepRecord | None:
+        return self.steps.get((run_id, step_index))
+
+    async def save_step(
+        self,
+        run_id: uuid.UUID,
+        step_index: int,
+        step_name: str,
+        input_json: dict[str, Any],
+        output_json: dict[str, Any],
+        status: StepStatus,
+        duration_ms: float,
+    ) -> None:
+        if status == StepStatus.COMPLETED:
+            self.steps[(run_id, step_index)] = StepRecord(step_index, output_json)
+        else:
+            self.failed_steps.add((run_id, step_index))
+
+    async def update_run(
+        self,
+        run_id: uuid.UUID,
+        *,
+        status: RunStatus,
+        final_answer: str | None,
+        total_llm_calls: int,
+        saved_llm_calls: int,
+    ) -> None:
+        self.runs[run_id] = replace(
+            self.runs[run_id],
+            status=status,
+            final_answer=final_answer,
+            total_llm_calls=total_llm_calls,
+            saved_llm_calls=saved_llm_calls,
+        )
+
+
+def make_retrieve(calls: list[tuple[str, str]]) -> RetrieveFn:
+    async def retrieve(tenant_id: str, query: str) -> list[str]:
+        calls.append((tenant_id, query))
+        return [f"{query}:a", "shared", f"{query}:b"]
+
+    return retrieve
+
+
+async def test_run_completes_all_steps_and_counts_calls() -> None:
+    store = MemoryStore()
+    llm = ScriptedLLM(["sub one\nsub two", "OK", "final answer"])
+    retrieve_calls: list[tuple[str, str]] = []
+    executor = AgentExecutor(store, llm, make_retrieve(retrieve_calls))
+
+    outcome = await executor.start("acme", "how does the kafka dlq work?")
+
+    assert outcome.status == RunStatus.COMPLETED
+    assert outcome.answer == "final answer"
+    assert outcome.total_llm_calls == 3
+    assert outcome.saved_llm_calls == 0
+    assert len(llm.calls) == 3
+    assert retrieve_calls == [("acme", "sub one"), ("acme", "sub two")]
+    assert sorted(store.steps) == [(outcome.run_id, index) for index in range(4)]
+
+
+async def test_failed_run_resumes_without_replaying_completed_steps() -> None:
+    store = MemoryStore()
+    llm = ScriptedLLM(["sub one\nsub two", "OK", "final answer"])
+    retrieve_calls: list[tuple[str, str]] = []
+    executor = AgentExecutor(
+        store, llm, make_retrieve(retrieve_calls), fail_at_step=2
+    )
+
+    with pytest.raises(RuntimeError, match="injected failure"):
+        await executor.start("acme", "q")
+
+    run_id = next(iter(store.runs))
+    assert store.runs[run_id].status == RunStatus.FAILED
+    assert (run_id, 2) in store.failed_steps
+    assert len(llm.calls) == 1
+
+    executor.fail_at_step = None
+    outcome = await executor.resume(run_id)
+
+    assert outcome.status == RunStatus.COMPLETED
+    assert outcome.answer == "final answer"
+    assert outcome.total_llm_calls == 3
+    assert outcome.saved_llm_calls == 2
+    assert len(llm.calls) == 3
+    assert len(retrieve_calls) == 2
+
+
+async def test_resume_completed_run_makes_no_new_calls() -> None:
+    store = MemoryStore()
+    llm = ScriptedLLM(["sub one", "OK", "final answer"])
+    executor = AgentExecutor(store, llm, make_retrieve([]))
+
+    first = await executor.start("acme", "q")
+    calls_after_run = len(llm.calls)
+    again = await executor.resume(first.run_id)
+
+    assert again == first
+    assert len(llm.calls) == calls_after_run
+
+
+async def test_resume_unknown_run_raises() -> None:
+    executor = AgentExecutor(MemoryStore(), ScriptedLLM([]), make_retrieve([]))
+
+    with pytest.raises(LookupError):
+        await executor.resume(uuid.uuid4())
+
+
+def test_multi_query_rrf_boosts_documents_in_several_lists() -> None:
+    fused = multi_query_rrf([["a", "b"], ["b", "c"]], rrf_k=60, top_k=3)
+
+    assert fused[0] == "b"
+    assert set(fused) == {"a", "b", "c"}
+
+
+def test_multi_query_rrf_limits_and_validates() -> None:
+    assert len(multi_query_rrf([["a", "b", "c"]], top_k=2)) == 2
+    with pytest.raises(ValueError):
+        multi_query_rrf([], rrf_k=0)
+    with pytest.raises(ValueError):
+        multi_query_rrf([], top_k=0)

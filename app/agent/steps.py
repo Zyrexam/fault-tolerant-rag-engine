@@ -1,0 +1,75 @@
+from collections.abc import Sequence
+
+from app.agent.llm_client import AgentLLM
+
+MAX_SUB_QUERIES = 3
+
+_DECOMPOSE_SYSTEM = (
+    "You decompose a question into at most 3 independent sub-queries that a "
+    "retrieval engine can answer separately. Reply with one sub-query per line."
+)
+_VERIFY_SYSTEM = (
+    "You check retrieved context against the question. Reply with a short "
+    "verdict: contradictions found, or missing citations, or OK."
+)
+_SYNTHESIZE_SYSTEM = (
+    "You answer the question using only the provided context. Cite sources as "
+    "[n]. If the context is insufficient, say so."
+)
+
+
+def _parse_lines(raw: str) -> list[str]:
+    seen: set[str] = set()
+    out: list[str] = []
+    for line in raw.splitlines():
+        cleaned = line.strip().lstrip("-*0123456789. )").strip()
+        key = cleaned.lower()
+        if cleaned and key not in seen:
+            seen.add(key)
+            out.append(cleaned)
+    return out
+
+
+def _context_block(contexts: Sequence[str]) -> str:
+    return "\n\n".join(f"[{index}] {text}" for index, text in enumerate(contexts, start=1))
+
+
+async def decompose_query(llm: AgentLLM, query: str) -> list[str]:
+    raw = await llm.complete(
+        [
+            {"role": "system", "content": _DECOMPOSE_SYSTEM},
+            {"role": "user", "content": f"Question: {query}"},
+        ]
+    )
+    return _parse_lines(raw)[:MAX_SUB_QUERIES] or [query]
+
+
+async def verify_facts(llm: AgentLLM, query: str, contexts: Sequence[str]) -> str:
+    raw = await llm.complete(
+        [
+            {"role": "system", "content": _VERIFY_SYSTEM},
+            {
+                "role": "user",
+                "content": f"Question: {query}\n\nContext:\n{_context_block(contexts)}",
+            },
+        ]
+    )
+    return raw.strip()
+
+
+async def synthesize_answer(
+    llm: AgentLLM, query: str, contexts: Sequence[str], verification: str
+) -> str:
+    raw = await llm.complete(
+        [
+            {"role": "system", "content": _SYNTHESIZE_SYSTEM},
+            {
+                "role": "user",
+                "content": (
+                    f"Question: {query}\n\nVerification: {verification}\n\n"
+                    f"Context:\n{_context_block(contexts)}"
+                ),
+            },
+        ]
+    )
+    return raw.strip()
