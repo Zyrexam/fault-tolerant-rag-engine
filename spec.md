@@ -96,7 +96,7 @@ Enable `CREATE EXTENSION IF NOT EXISTS vector;` on startup.
 - **`mode="vector"`:** Top-K cosine similarity via `pgvector`.
 - **`mode="hybrid"`:**
   1. Fetch top-20 candidates via `pgvector` cosine distance.
-  2. Fetch top-20 candidates via Postgres `ts_rank_cd(search_tsv, plainto_tsquery(:q))`.
+  2. Fetch top-20 candidates via Postgres `ts_rank_cd(search_tsv, websearch_to_tsquery(:q))`, filtered by `search_tsv @@ tsquery`.
   3. Fuse scores using **Reciprocal Rank Fusion**: `RRF_score = 1/(60 + rank_vec) + 1/(60 + rank_bm25)`.
   4. Pass top-15 fused candidates through `Xenova/ms-marco-MiniLM-L-6-v2` cross-encoder and return top-5 with individual `vector_score`, `bm25_score`, `rrf_score`, and `rerank_score`.
 
