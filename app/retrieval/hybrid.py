@@ -1,5 +1,3 @@
-"""Hybrid search: pgvector cosine candidates fused with ts_rank_cd via RRF."""
-
 from collections.abc import Sequence
 from typing import TypedDict
 from uuid import UUID
@@ -7,7 +5,7 @@ from uuid import UUID
 from sqlalchemy import func, literal_column, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.config import settings
+from app.config import FTS_LANGUAGE, settings
 from app.db.models import DocumentChunk
 
 
@@ -50,8 +48,7 @@ async def _bm25_candidates(
 ) -> list[_Candidate]:
     if not query_text.strip():
         return []
-    # Must match the language of the generated search_tsv column.
-    tsquery = func.websearch_to_tsquery(literal_column("'english'"), query_text)
+    tsquery = func.websearch_to_tsquery(literal_column(f"'{FTS_LANGUAGE}'"), query_text)
     score = func.ts_rank_cd(DocumentChunk.search_tsv, tsquery)
     statement = select(DocumentChunk.id, DocumentChunk.content, score).where(
         DocumentChunk.search_tsv.op("@@")(tsquery)
@@ -71,7 +68,6 @@ async def retrieve_vector(
     tenant_id: str | None = None,
     limit: int = settings.top_k,
 ) -> list[RetrievalResult]:
-    """Top-`limit` chunks by cosine similarity (mode="vector")."""
     return [
         RetrievalResult(
             content=c["content"],
@@ -119,7 +115,6 @@ async def retrieve_hybrid(
     query_text: str,
     tenant_id: str | None = None,
 ) -> list[RetrievalResult]:
-    """Fused candidates: top-`candidate_k` vector + top-`candidate_k` bm25, RRF, top-`fusion_k`."""
     vec_rows = await _vector_candidates(
         session, query_embedding, settings.candidate_k, tenant_id
     )

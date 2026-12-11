@@ -24,7 +24,6 @@ BASE_URL = make_url(
     os.environ.get("TEST_POSTGRES_DSN", "postgresql+asyncpg://rag:rag@127.0.0.1:5432/rag")
 )
 
-# More than one 512/64 chunk, so replay has something to collide on.
 DOC_TEXT = "".join(
     f"line {i:03d}: the retry budget guards the ingest pipeline.\n" for i in range(20)
 )

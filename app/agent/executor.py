@@ -1,5 +1,3 @@
-"""Checkpointed four-step agent: every completed step is persisted and replayed on resume."""
-
 import time
 import uuid
 from dataclasses import dataclass

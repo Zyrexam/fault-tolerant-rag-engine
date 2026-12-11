@@ -1,5 +1,3 @@
-"""Cross-encoder reranker: fastembed ONNX model over fused candidates."""
-
 import asyncio
 from collections.abc import Iterable, Sequence
 from typing import Protocol
@@ -33,7 +31,6 @@ async def rerank(
     top_k: int = settings.top_k,
     encoder: CrossEncoder | None = None,
 ) -> list[RetrievalResult]:
-    """Re-sort candidates by cross-encoder score, returning at most `top_k`."""
     if not results:
         return []
     if encoder is None:

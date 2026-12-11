@@ -23,8 +23,6 @@ class ScriptedLLM(AgentLLM):
 
 
 class MemoryStore:
-    """In-memory CheckpointStore: the same contract without a database."""
-
     def __init__(self) -> None:
         self.runs: dict[uuid.UUID, RunRecord] = {}
         self.steps: dict[tuple[uuid.UUID, int], StepRecord] = {}

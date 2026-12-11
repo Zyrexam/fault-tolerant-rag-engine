@@ -13,8 +13,6 @@ class _FakeResult:
 
 
 class _RecordingSession:
-    """Captures the statement _bm25_candidates executes; no database needed."""
-
     def __init__(self, rows: list[tuple[uuid.UUID, str, float]]) -> None:
         self._rows = rows
         self.statement: Any = None

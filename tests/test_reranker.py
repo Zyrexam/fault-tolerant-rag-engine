@@ -3,8 +3,6 @@ from app.retrieval.reranker import rerank
 
 
 class FakeEncoder:
-    """Stands in for the fastembed cross-encoder; no model download."""
-
     def __init__(self, scores: dict[str, float]) -> None:
         self.scores = scores
         self.calls: list[tuple[str, list[str]]] = []

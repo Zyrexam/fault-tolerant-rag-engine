@@ -1,20 +1,14 @@
-"""Async OpenAI-compatible LLM client + deterministic mock for agent executor tests."""
-
 from typing import Any
 
 import httpx
 
 
 class AgentLLM:
-    """Interface used by the agent executor: one async complete() per step."""
-
     async def complete(self, messages: list[dict[str, Any]]) -> str:
         raise NotImplementedError
 
 
 class LLMClient(AgentLLM):
-    """Async client for an OpenAI-compatible chat completions endpoint."""
-
     def __init__(
         self,
         base_url: str,
@@ -53,8 +47,6 @@ class LLMClient(AgentLLM):
 
 
 class MockAgentLLM(AgentLLM):
-    """Deterministic mock for the agent executor: canned response, or echo of the last message."""
-
     def __init__(self, canned_response: str | None = None) -> None:
         self._canned_response = canned_response
 

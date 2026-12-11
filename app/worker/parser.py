@@ -7,7 +7,7 @@ from app.config import settings
 
 
 class ParseError(Exception):
-    """Raised when a document cannot be parsed or is empty — permanent failure."""
+    pass
 
 
 def parse_to_text(data: bytes, filename: str) -> str:

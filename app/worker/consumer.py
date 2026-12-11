@@ -74,7 +74,6 @@ async def process_message(payload: dict[str, Any]) -> None:
         for index, (chunk, vector) in enumerate(zip(chunks, vectors, strict=True))
     ]
 
-    # One transaction for the whole document: never a partial chunk set.
     async with session_factory() as session:
         statement = insert(DocumentChunk).values(rows)
         statement = statement.on_conflict_do_update(

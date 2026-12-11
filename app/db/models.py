@@ -19,7 +19,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
-from app.config import settings
+from app.config import FTS_LANGUAGE, settings
 
 
 class Base(DeclarativeBase):
@@ -98,7 +98,7 @@ class DocumentChunk(Base):
     embedding: Mapped[list[float]] = mapped_column(Vector(settings.embed_dim))
     search_tsv: Mapped[str] = mapped_column(
         TSVECTOR,
-        Computed("to_tsvector('english', content)", persisted=True),
+        Computed(f"to_tsvector('{FTS_LANGUAGE}', content)", persisted=True),
     )
 
 
