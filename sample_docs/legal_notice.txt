@@ -1,0 +1,8 @@
+LEGAL NOTICE
+
+- The data processing agreement (DPA) is signed before any production data
+  is uploaded.
+- Data residency: eu-west-1 for European customers, us-east-1 otherwise.
+- Uploaded documents are retained for 30 days after account deletion, then
+  purged from MinIO and Postgres backups.
+- Sub-processors are listed on the trust page; 30 days notice precedes a change.

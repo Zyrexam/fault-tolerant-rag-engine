@@ -1,0 +1,13 @@
+ON-CALL RUNBOOK
+
+1. ERR_504_TIMEOUT means the upstream gateway did not answer. The ingestion
+   worker retries three times and then routes the payload to rag.ingest.dlq.
+2. A document stuck in PROCESSING for more than 15 minutes usually means the
+   worker died before committing its Kafka offset. Restart the worker and let
+   the message replay; chunk upserts are idempotent.
+3. SKU-2291 is the enterprise export job. It must be escalated to the data
+   platform owner, never retried by hand.
+4. Disk pressure on the MinIO volume shows up as upload 500s before the
+   database complains.
+5. When the DLQ receives more than five messages in ten minutes, page the
+   ingestion owner.

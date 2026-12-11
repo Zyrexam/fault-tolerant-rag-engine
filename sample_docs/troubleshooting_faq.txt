@@ -1,0 +1,9 @@
+TROUBLESHOOTING
+
+- E-1024: embedding model not found. Check the model name and the cache path.
+- E-2048: vector dimension mismatch. The column is 384 dimensions; the model
+  returned a different width.
+- "connection refused" on upload: Kafka or MinIO is not running, or the host
+  names in .env do not resolve inside the container.
+- Search returns old text after re-ingest: the chunk upsert key is
+  (document_id, chunk_index), so a changed document needs a new upload.

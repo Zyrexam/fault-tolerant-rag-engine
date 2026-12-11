@@ -1,0 +1,13 @@
+TENANT ISOLATION
+
+Every document and chunk row carries a tenant_id. Deduplication is scoped to
+the tenant: the unique key is (tenant_id, content_sha256), so tenant A can
+never see or skip tenant B's content. Retrieval filters on tenant_id before
+ranking.
+
+Raw files are immutable in the MinIO bucket raw-docs and are addressed by
+tenant/sha256.ext. The SHA-256 hash is computed while streaming the upload, so
+the API never loads a whole file into memory.
+
+The API has no per-user accounts yet: access is either a shared bearer token or
+an explicit loopback-only mode.

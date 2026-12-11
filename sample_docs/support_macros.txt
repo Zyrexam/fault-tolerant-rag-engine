@@ -1,0 +1,11 @@
+SUPPORT MACROS
+
+- "Where is my document?" -> ask for the job id, then check
+  GET /v1/documents/{job_id}. PROCESSING means the worker is still embedding.
+- "I was charged twice" -> duplicate uploads are not billed; ask for the
+  invoice prefix INV- and the date. Refunds are possible within 14 days.
+- "Search returns nothing" -> confirm the tenant id; tenant A never sees
+  tenant B's chunks.
+- "The file is rejected" -> only PDF, Markdown and plain text are accepted;
+  anything else is HTTP 415.
+- "Which plan includes 50,000 documents?" -> Team, at $99 per month.

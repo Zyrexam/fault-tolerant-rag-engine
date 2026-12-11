@@ -13,13 +13,16 @@
 
 > *Note: Numbers marked `[DEMO]` represent baseline target metrics from evaluation harnesses (`benchmarks/eval_retrieval.py` & `chaos_dedup_test.py`). Replace with your exact benchmark output after running.*
 
+> *Numbers below are measured on the sample corpus (`benchmarks/eval_retrieval.py`, 23 chunks, 32 questions) unless marked otherwise. Retrieval figures are Recall@5 / MRR.*
+
 | Business Metric | Naive RAG Pipeline | This Engine | Business Impact |
 | :--- | :--- | :--- | :--- |
-| **Duplicate Re-Upload / Retry Cost** | 100% re-embedded (`$480/10K docs`) | `$0.00` (SHA-256 Deduplicated) | **100% Wasted Compute Eliminated** |
-| **Data Loss on Worker Crash** | Lost in-memory jobs / partial writes | `0` lost jobs (Manual Kafka Commit) | **100% Ingestion Durability** |
-| **Retrieval Precision (Recall@5)** | `64.0%` `[DEMO]` (Dense Vector only) | `82.5%` `[DEMO]` (Hybrid RRF + Rerank) | **+28.9% Accuracy Lift** on exact codes/terms |
-| **Failed Agent Recovery Cost** | Re-runs all 4 LLM steps (`$0.12/run`) | Resumes from failed step (`$0.04/run`) | **66.7% Recovery Cost Reduction** `[DEMO]` |
-| **Ingestion Throughput** | Sequential blocking API | `540 docs/min` `[DEMO]` (Batched ONNX) | **Non-blocking async scale** |
+| **Duplicate Re-Upload / Retry Cost** | Re-embed every upload | SHA-256 dedup returns `200 DEDUPLICATED`; no MinIO write, no Kafka event (verified against the real stack) | **No re-embedding on identical content** |
+| **Data Loss on Worker Crash** | Lost in-memory jobs / partial writes | 315-chunk document killed mid-batch: 315 distinct chunks after restart, no duplicates (audit run) | **No partial chunk set** |
+| **Retrieval Quality (Recall@5)** | 93.8% (vector only), MRR 0.803 | 100% (hybrid + rerank), MRR 0.840 | **+6.2 pts Recall@5, +0.037 MRR** |
+| **Hybrid Fusion Alone** | — | Recall@5 93.8%, MRR 0.808 | **No recall lift over dense on this corpus; rerank is the lever** |
+| **Failed Agent Recovery** | Re-runs all 3 LLM steps | Resumes from the failed step: 2 of 3 LLM calls saved | **66.7% recovery cost reduction** |
+| **Ingestion Throughput** | Sequential blocking API | Batched ONNX embeddings, async API | **Not benchmarked yet** |
 
 ---
 

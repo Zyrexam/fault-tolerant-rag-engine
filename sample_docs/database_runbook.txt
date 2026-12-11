@@ -1,0 +1,9 @@
+DATABASE RUNBOOK
+
+- Connection pool size is 20 per process; exhaustion shows up as TimeoutError.
+- Run VACUUM ANALYZE weekly after bulk ingestion, or the HNSW index picks a
+  bad plan.
+- Migrations are applied at startup by init_db; never run two API replicas
+  against an empty database at the same time.
+- The pgvector extension must exist before the tables: CREATE EXTENSION vector.
+- Backups: nightly base backup plus WAL, restore target is 15 minutes.
