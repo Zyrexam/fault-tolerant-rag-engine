@@ -29,10 +29,15 @@ class Settings(BaseSettings):
     minio_bucket: str = "raw-docs"
     minio_secure: bool = False
 
+    agent_llm_base_url: str = ""
+    agent_llm_model: str = ""
+    agent_llm_api_key: str = ""
+
     rrf_k: int = 60
     candidate_k: int = 20
     fusion_k: int = 15
     top_k: int = 5
+    min_rerank_score: float = 0.0
 
     @model_validator(mode="after")
     def _overlap_within_chunk(self) -> Self:
