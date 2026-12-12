@@ -29,6 +29,7 @@ class Settings(BaseSettings):
     minio_bucket: str = "raw-docs"
     minio_secure: bool = False
 
+    agent_llm: str = ""
     agent_llm_base_url: str = ""
     agent_llm_model: str = ""
     agent_llm_api_key: str = ""

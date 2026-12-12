@@ -4,9 +4,8 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 from app.agent.executor import AgentExecutor, AgentOutcome, PostgresCheckpointStore
-from app.agent.llm_client import AgentLLM, LLMClient, MockAgentLLM
+from app.agent.llm_client import build_agent_llm
 from app.agent.retrieval import make_retriever
-from app.config import settings
 from app.db.models import RunStatus
 from app.db.session import session_factory
 
@@ -26,20 +25,10 @@ class AgentRunResponse(BaseModel):
     saved_llm_calls: int
 
 
-def _build_llm() -> AgentLLM:
-    if settings.agent_llm_base_url and settings.agent_llm_model:
-        return LLMClient(
-            settings.agent_llm_base_url,
-            settings.agent_llm_model,
-            settings.agent_llm_api_key,
-        )
-    return MockAgentLLM()
-
-
 def _build_executor() -> AgentExecutor:
     return AgentExecutor(
         PostgresCheckpointStore(session_factory),
-        _build_llm(),
+        build_agent_llm(),
         make_retriever(session_factory),
     )
 

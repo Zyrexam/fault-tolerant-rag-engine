@@ -2,6 +2,10 @@ from typing import Any
 
 import httpx
 
+from app.config import Settings, settings
+
+OLLAMA_BASE_URL = "http://127.0.0.1:11434/v1"
+
 
 class AgentLLM:
     async def complete(self, messages: list[dict[str, Any]]) -> str:
@@ -14,11 +18,12 @@ class LLMClient(AgentLLM):
         base_url: str,
         model: str,
         api_key: str = "",
-        timeout: float = 30.0,
+        timeout: float = 120.0,
     ) -> None:
         self.base_url = base_url.rstrip("/")
         self.model = model
         self.api_key = api_key
+        self.timeout = timeout
         self._client = httpx.AsyncClient(timeout=timeout)
 
     async def complete(self, messages: list[dict[str, Any]]) -> str:
@@ -27,7 +32,7 @@ class LLMClient(AgentLLM):
             headers["Authorization"] = f"Bearer {self.api_key}"
         response = await self._client.post(
             f"{self.base_url}/chat/completions",
-            json={"model": self.model, "messages": messages},
+            json={"model": self.model, "messages": messages, "temperature": 0.0},
             headers=headers,
         )
         response.raise_for_status()
@@ -54,3 +59,16 @@ class MockAgentLLM(AgentLLM):
         if self._canned_response is not None:
             return self._canned_response
         return str(messages[-1].get("content", "")) if messages else ""
+
+
+def build_agent_llm(config: Settings | None = None) -> AgentLLM:
+    cfg = config or settings
+    if cfg.agent_llm == "mock":
+        return MockAgentLLM()
+    if not cfg.agent_llm_model:
+        raise RuntimeError("AGENT_LLM_MODEL is required unless AGENT_LLM=mock")
+    return LLMClient(
+        cfg.agent_llm_base_url or OLLAMA_BASE_URL,
+        cfg.agent_llm_model,
+        cfg.agent_llm_api_key,
+    )

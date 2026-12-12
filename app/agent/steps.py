@@ -17,7 +17,8 @@ _VERIFY_SYSTEM = (
 )
 _SYNTHESIZE_SYSTEM = (
     "You answer the question using only the provided context. Cite sources as "
-    "[n]. If the context is insufficient, say so."
+    "[n]. Copy exact numbers, codes and names from the context verbatim. If the "
+    "context does not contain the answer, say you do not know."
 )
 
 
