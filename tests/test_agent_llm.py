@@ -52,6 +52,7 @@ async def test_the_default_endpoint_is_local_ollama() -> None:
     await client.close()
 
 
+@pytest.mark.requires_ollama
 async def test_real_ollama_answer_goes_through_the_citation_check(
     caplog: pytest.LogCaptureFixture,
 ) -> None:

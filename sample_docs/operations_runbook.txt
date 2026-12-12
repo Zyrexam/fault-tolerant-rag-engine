@@ -1,7 +1,8 @@
 ON-CALL RUNBOOK
 
-1. ERR_504_TIMEOUT means the upstream gateway did not answer. The ingestion
-   worker retries three times and then routes the payload to rag.ingest.dlq.
+1. ERR_504_TIMEOUT is the timeout code: the upstream gateway did not answer.
+   The ingestion worker retries three times and then routes the payload to
+   rag.ingest.dlq. ESC-911 is an escalation code, never a timeout code.
 2. A document stuck in PROCESSING for more than 15 minutes usually means the
    worker died before committing its Kafka offset. Restart the worker and let
    the message replay; chunk upserts are idempotent.

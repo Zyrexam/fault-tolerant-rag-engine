@@ -45,10 +45,9 @@ def make_retriever(
         if not ranked:
             return []
         top = ranked[0]
-        if (
-            top["rerank_score"] < settings.min_rerank_score
-            or top["vector_score"] < settings.min_vector_score
-        ):
+        rerank_ok = top["rerank_score"] >= settings.min_rerank_score
+        vector_ok = top["vector_score"] >= settings.min_vector_score
+        if not (rerank_ok or vector_ok):
             logger.warning(
                 "AGENT_GATE_TRIGGERED top_score=%.4f rerank_score=%.4f vector_score=%.4f",
                 top["rerank_score"],
@@ -56,6 +55,13 @@ def make_retriever(
                 top["vector_score"],
             )
             return []
+        reason = "both" if rerank_ok and vector_ok else ("rerank" if rerank_ok else "vector")
+        logger.info(
+            "GATE_PASS reason=%s rerank_score=%.4f vector_score=%.4f",
+            reason,
+            top["rerank_score"],
+            top["vector_score"],
+        )
         return [result["content"] for result in ranked]
 
     return retrieve

@@ -1,25 +1,17 @@
 import logging
 import os
 import uuid
-from collections.abc import AsyncIterator
 
 import pytest
-from sqlalchemy import text
-from sqlalchemy.engine import make_url
-from sqlalchemy.exc import OperationalError
-from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 
 from app.agent.executor import AgentExecutor, PostgresCheckpointStore
 from app.agent.llm_client import OLLAMA_BASE_URL, LLMClient
 from app.agent.retrieval import make_retriever
 from app.agent.steps import check_citations, synthesize_answer
 from app.db.models import Document, DocumentChunk, DocumentStatus
-from app.db.session import init_db
 from app.worker.embedder import embed_documents
 
-BASE_URL = make_url(
-    os.environ.get("TEST_POSTGRES_DSN", "postgresql+asyncpg://rag:rag@127.0.0.1:5432/rag")
-)
 TENANT = "agent-grounding"
 MODEL = os.environ.get("AGENT_LLM_MODEL", "qwen2.5:1.5b")
 
@@ -30,28 +22,6 @@ CHUNKS = [
 ]
 
 ECHO_CONTEXT = "The refund window for monthly charges is 14 days from the invoice date."
-
-
-@pytest.fixture
-async def db() -> AsyncIterator[AsyncEngine]:
-    name = f"test_{uuid.uuid4().hex[:8]}"
-    admin = create_async_engine(BASE_URL.set(database="postgres"), isolation_level="AUTOCOMMIT")
-    try:
-        async with admin.connect() as conn:
-            await conn.execute(text(f'CREATE DATABASE "{name}"'))
-    except (OSError, OperationalError) as exc:
-        await admin.dispose()
-        pytest.skip(f"Postgres not reachable at {BASE_URL.render_as_string()}: {exc}")
-
-    engine = create_async_engine(BASE_URL.set(database=name))
-    await init_db(engine)
-    try:
-        yield engine
-    finally:
-        await engine.dispose()
-        async with admin.connect() as conn:
-            await conn.execute(text(f'DROP DATABASE "{name}" WITH (FORCE)'))
-        await admin.dispose()
 
 
 async def _seed(engine: AsyncEngine) -> None:
@@ -81,6 +51,7 @@ async def _seed(engine: AsyncEngine) -> None:
         await session.commit()
 
 
+@pytest.mark.requires_ollama
 async def test_agent_gate_blocks_off_corpus(
     db: AsyncEngine, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -104,6 +75,7 @@ async def test_agent_gate_blocks_off_corpus(
     assert "AGENT_GATE_TRIGGERED" in caplog.text
 
 
+@pytest.mark.requires_ollama
 async def test_echo_rejected(caplog: pytest.LogCaptureFixture) -> None:
     llm = LLMClient(OLLAMA_BASE_URL, MODEL)
     contexts = [CHUNKS[0], ECHO_CONTEXT]

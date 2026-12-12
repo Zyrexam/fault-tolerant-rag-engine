@@ -36,6 +36,34 @@ def test_wrong_citation_stripped(caplog: pytest.LogCaptureFixture) -> None:
     assert "CITATION_SEMANTIC_MISMATCH citation=[1]" in caplog.text
 
 
+RELEASE_NOTES = (
+    "# Release notes\n\n## 2026.11\n- Ingestion now retries three times with exponential backoff.\n"
+    "- The worker commits the Kafka offset only after the database transaction."
+)
+
+
+def test_a_trailing_citation_does_not_duplicate_the_sentence() -> None:
+    result = check_citations("The retry uses backoff. [1]", [CHUNK])
+
+    assert result.answer == "The retry uses backoff. [1]"
+    assert result.citations == (1,)
+
+
+def test_a_wrong_index_is_remapped_to_the_supporting_chunk(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    with caplog.at_level(logging.WARNING):
+        result = check_citations(
+            "The worker uses backoff 1, 2, 4 seconds [1].", [RELEASE_NOTES, CHUNK]
+        )
+
+    assert result.citations == (2,)
+    assert "[2]" in result.answer
+    assert "[1]" not in result.answer
+    assert result.found is True
+    assert "CITATION_REMAPPED citation=[1] -> [2]" in caplog.text
+
+
 def test_correct_citation_kept(caplog: pytest.LogCaptureFixture) -> None:
     with caplog.at_level(logging.INFO):
         result = check_citations("The worker retries with backoff 1, 2, 4 seconds [1].", [CHUNK])

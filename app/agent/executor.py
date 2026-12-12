@@ -3,7 +3,7 @@ import uuid
 from dataclasses import dataclass
 from typing import Any, Protocol
 
-from sqlalchemy import Update, select, update
+from sqlalchemy import Update, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -40,6 +40,12 @@ class RunProgress:
     saved_llm_calls: int
 
 
+class RunLocked(RuntimeError):
+    def __init__(self, run_id: uuid.UUID) -> None:
+        super().__init__(f"run {run_id} is already executing")
+        self.run_id = run_id
+
+
 @dataclass(frozen=True)
 class AgentOutcome:
     run_id: uuid.UUID
@@ -51,6 +57,8 @@ class AgentOutcome:
 
 class CheckpointStore(Protocol):
     async def create_run(self, tenant_id: str, query: str) -> uuid.UUID: ...
+    async def lock_run(self, run_id: uuid.UUID) -> None: ...
+    async def unlock_run(self, run_id: uuid.UUID) -> None: ...
     async def get_run(self, run_id: uuid.UUID) -> RunRecord | None: ...
     async def get_completed_step(
         self, run_id: uuid.UUID, step_index: int
@@ -113,6 +121,13 @@ class AgentExecutor:
         return await self.execute(run_id)
 
     async def execute(self, run_id: uuid.UUID) -> AgentOutcome:
+        await self.store.lock_run(run_id)
+        try:
+            return await self._execute(run_id)
+        finally:
+            await self.store.unlock_run(run_id)
+
+    async def _execute(self, run_id: uuid.UUID) -> AgentOutcome:
         run = await self.store.get_run(run_id)
         if run is None:
             raise LookupError(f"no agent run {run_id}")
@@ -241,9 +256,29 @@ def _run_update(run_id: uuid.UUID, progress: RunProgress) -> Update:
     )
 
 
+def _lock_key(run_id: uuid.UUID) -> int:
+    return int.from_bytes(run_id.bytes[:8], "big", signed=True)
+
+
 class PostgresCheckpointStore:
     def __init__(self, session_factory: async_sessionmaker[AsyncSession]) -> None:
         self._session_factory = session_factory
+        self._lock_sessions: dict[uuid.UUID, AsyncSession] = {}
+
+    async def lock_run(self, run_id: uuid.UUID) -> None:
+        session = self._session_factory()
+        acquired = await session.scalar(select(func.pg_try_advisory_lock(_lock_key(run_id))))
+        if not acquired:
+            await session.close()
+            raise RunLocked(run_id)
+        self._lock_sessions[run_id] = session
+
+    async def unlock_run(self, run_id: uuid.UUID) -> None:
+        session = self._lock_sessions.pop(run_id, None)
+        if session is None:
+            return
+        await session.scalar(select(func.pg_advisory_unlock(_lock_key(run_id))))
+        await session.close()
 
     async def create_run(self, tenant_id: str, query: str) -> uuid.UUID:
         async with self._session_factory() as session:
@@ -328,6 +363,7 @@ __all__ = [
     "AgentOutcome",
     "CheckpointStore",
     "PostgresCheckpointStore",
+    "RunLocked",
     "RunProgress",
     "RunRecord",
     "StepRecord",

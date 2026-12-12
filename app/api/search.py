@@ -39,13 +39,42 @@ class SearchResponse(BaseModel):
     results: list[SearchResult]
 
 
-def _gate_vector_results(results: list[RetrievalResult], min_score: float) -> list[RetrievalResult]:
-    gated = [result for result in results if result["vector_score"] >= min_score]
+def _gate_results(
+    results: list[RetrievalResult],
+    *,
+    min_vector_score: float,
+    min_rerank_score: float | None = None,
+) -> list[RetrievalResult]:
+    """Keep a result when either signal is strong; gate only when both are weak.
+
+    Rerank reads question and chunk together, vector is cosine only, so one
+    strong signal is enough to let a result through. `min_rerank_score=None`
+    means the mode has no rerank signal (vector search).
+    """
+
+    def passes(result: RetrievalResult) -> bool:
+        return result["vector_score"] >= min_vector_score or (
+            min_rerank_score is not None and result["rerank_score"] >= min_rerank_score
+        )
+
+    gated = [result for result in results if passes(result)]
     if results and not gated:
         logger.warning(
-            "VECTOR_GATE top_score=%.3f min_vector_score=%.3f",
+            "GATE_TRIGGERED rerank_score=%.4f vector_score=%.4f",
+            results[0]["rerank_score"],
             results[0]["vector_score"],
-            min_score,
+        )
+        return []
+    if gated:
+        top = gated[0]
+        rerank_ok = min_rerank_score is not None and top["rerank_score"] >= min_rerank_score
+        vector_ok = top["vector_score"] >= min_vector_score
+        reason = "both" if rerank_ok and vector_ok else ("rerank" if rerank_ok else "vector")
+        logger.info(
+            "GATE_PASS reason=%s rerank_score=%.4f vector_score=%.4f",
+            reason,
+            top["rerank_score"],
+            top["vector_score"],
         )
     return gated
 
@@ -63,7 +92,7 @@ async def search(
             tenant_id=request.tenant_id,
             limit=request.top_k,
         )
-        results = _gate_vector_results(results, settings.min_vector_score)
+        results = _gate_results(results, min_vector_score=settings.min_vector_score)
         confidence = results[0]["vector_score"] if results else 0.0
     else:
         results = await retrieve_hybrid(
@@ -73,11 +102,11 @@ async def search(
             tenant_id=request.tenant_id,
         )
         results = await rerank(request.query, results, top_k=request.top_k)
-        results = [
-            result
-            for result in results
-            if result["rerank_score"] >= settings.min_rerank_score
-        ]
+        results = _gate_results(
+            results,
+            min_vector_score=settings.min_vector_score,
+            min_rerank_score=settings.min_rerank_score,
+        )
         confidence = results[0]["rerank_score"] if results else 0.0
     return SearchResponse(
         mode=request.mode,

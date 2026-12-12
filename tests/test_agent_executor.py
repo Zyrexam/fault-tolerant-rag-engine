@@ -7,6 +7,7 @@ import pytest
 from app.agent.executor import (
     AgentExecutor,
     PostgresCheckpointStore,
+    RunLocked,
     RunProgress,
     RunRecord,
     StepRecord,
@@ -34,6 +35,15 @@ class MemoryStore:
         self.runs: dict[uuid.UUID, RunRecord] = {}
         self.steps: dict[tuple[uuid.UUID, int], StepRecord] = {}
         self.failed_steps: set[tuple[uuid.UUID, int]] = set()
+        self.locked: set[uuid.UUID] = set()
+
+    async def lock_run(self, run_id: uuid.UUID) -> None:
+        if run_id in self.locked:
+            raise RunLocked(run_id)
+        self.locked.add(run_id)
+
+    async def unlock_run(self, run_id: uuid.UUID) -> None:
+        self.locked.discard(run_id)
 
     async def create_run(self, tenant_id: str, query: str) -> uuid.UUID:
         run_id = uuid.uuid4()
