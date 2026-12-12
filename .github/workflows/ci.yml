@@ -27,6 +27,9 @@ jobs:
           path: ~/.cache/fastembed
           key: fastembed-${{ runner.os }}-${{ hashFiles('app/config.py') }}
 
+      - name: Prepare compose environment
+        run: cp .env.example .env
+
       - name: Start Postgres
         run: docker compose up -d postgres
 
