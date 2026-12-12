@@ -1,7 +1,9 @@
+import logging
 from typing import Any
 
 from fastapi.testclient import TestClient
 
+from app.api.search import _gate_vector_results
 from app.main import app
 from app.retrieval.hybrid import RetrievalResult
 
@@ -138,6 +140,32 @@ async def test_search_hybrid_keeps_a_low_but_relevant_score(monkeypatch: Any) ->
     assert body["found"] is True
     assert body["confidence"] == -9.8
     assert [result["content"] for result in body["results"]] == ["weak-but-real"]
+
+
+def _vector_result(content: str, score: float) -> RetrievalResult:
+    return RetrievalResult(
+        content=content,
+        vector_score=score,
+        bm25_score=0.0,
+        rrf_score=0.0,
+        rerank_score=0.0,
+    )
+
+
+def test_vector_gate_keeps_results_at_or_above_the_threshold() -> None:
+    gated = _gate_vector_results(
+        [_vector_result("strong", 0.68), _vector_result("noise", 0.4)], 0.55
+    )
+
+    assert [result["content"] for result in gated] == ["strong"]
+
+
+def test_vector_gate_drops_all_and_logs_when_the_top_score_is_low(caplog: Any) -> None:
+    with caplog.at_level(logging.WARNING):
+        gated = _gate_vector_results([_vector_result("noise", 0.42)], 0.55)
+
+    assert gated == []
+    assert "VECTOR_GATE top_score=0.420 min_vector_score=0.550" in caplog.text
 
 
 async def test_search_hybrid_gates_below_threshold(monkeypatch: Any) -> None:

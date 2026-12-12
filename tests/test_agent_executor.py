@@ -80,21 +80,21 @@ class MemoryStore:
 def make_retrieve(calls: list[tuple[str, str]]) -> RetrieveFn:
     async def retrieve(tenant_id: str, query: str) -> list[str]:
         calls.append((tenant_id, query))
-        return [f"{query}:a", "shared", f"{query}:b"]
+        return ["shared", f"{query}:a", f"{query}:b"]
 
     return retrieve
 
 
 async def test_run_completes_all_steps_and_counts_calls() -> None:
     store = MemoryStore()
-    llm = ScriptedLLM(["sub one\nsub two", "OK", "final answer"])
+    llm = ScriptedLLM(["sub one\nsub two", "OK", "shared [1]"])
     retrieve_calls: list[tuple[str, str]] = []
     executor = AgentExecutor(store, llm, make_retrieve(retrieve_calls))
 
     outcome = await executor.start("acme", "how does the kafka dlq work?")
 
     assert outcome.status == RunStatus.COMPLETED
-    assert outcome.answer == "final answer"
+    assert outcome.answer == "shared [1]"
     assert outcome.total_llm_calls == 3
     assert outcome.saved_llm_calls == 0
     assert len(llm.calls) == 3
@@ -104,7 +104,7 @@ async def test_run_completes_all_steps_and_counts_calls() -> None:
 
 async def test_failed_run_resumes_without_replaying_completed_steps() -> None:
     store = MemoryStore()
-    llm = ScriptedLLM(["sub one\nsub two", "OK", "final answer"])
+    llm = ScriptedLLM(["sub one\nsub two", "OK", "shared [1]"])
     retrieve_calls: list[tuple[str, str]] = []
     executor = AgentExecutor(
         store, llm, make_retrieve(retrieve_calls), fail_at_step=2
@@ -122,7 +122,7 @@ async def test_failed_run_resumes_without_replaying_completed_steps() -> None:
     outcome = await executor.resume(run_id)
 
     assert outcome.status == RunStatus.COMPLETED
-    assert outcome.answer == "final answer"
+    assert outcome.answer == "shared [1]"
     assert outcome.total_llm_calls == 3
     assert outcome.saved_llm_calls == 2
     assert len(llm.calls) == 3
@@ -131,7 +131,7 @@ async def test_failed_run_resumes_without_replaying_completed_steps() -> None:
 
 async def test_repeated_resumes_do_not_inflate_saved_calls() -> None:
     store = MemoryStore()
-    llm = ScriptedLLM(["sub one", "OK", "final answer"])
+    llm = ScriptedLLM(["sub one", "OK", "shared [1]"])
     executor = AgentExecutor(store, llm, make_retrieve([]), fail_at_step=2)
 
     with pytest.raises(RuntimeError):
@@ -153,7 +153,7 @@ async def test_repeated_resumes_do_not_inflate_saved_calls() -> None:
 
 async def test_resume_completed_run_makes_no_new_calls() -> None:
     store = MemoryStore()
-    llm = ScriptedLLM(["sub one", "OK", "final answer"])
+    llm = ScriptedLLM(["sub one", "OK", "shared [1]"])
     executor = AgentExecutor(store, llm, make_retrieve([]))
 
     first = await executor.start("acme", "q")
@@ -214,13 +214,17 @@ async def test_postgres_store_saves_step_and_run_in_one_transaction() -> None:
 
 
 async def test_out_of_range_citations_are_not_stored() -> None:
-    llm = ScriptedLLM(["sub one", "OK", "The answer is [99]."])
-    executor = AgentExecutor(MemoryStore(), llm, make_retrieve([]))
+    store = MemoryStore()
+    llm = ScriptedLLM(["sub one", "OK", "The answer is [99].", "The answer is [99]."])
+    executor = AgentExecutor(store, llm, make_retrieve([]))
 
     outcome = await executor.start("acme", "q")
 
-    assert outcome.answer is not None
-    assert "[99]" not in outcome.answer
+    assert outcome.answer == "Not grounded in retrieved context"
+    assert len(llm.calls) == 4  # one retry, never a second
+    synthesis = store.steps[(outcome.run_id, 3)].output
+    assert synthesis["found"] is False
+    assert synthesis["confidence"] == 0.0
 
 
 def test_multi_query_rrf_boosts_documents_in_several_lists() -> None:

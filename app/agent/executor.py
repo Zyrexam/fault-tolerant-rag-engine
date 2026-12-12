@@ -181,13 +181,17 @@ class AgentExecutor:
             return {"contexts": multi_query_rrf(ranked_lists, top_k=self.fusion_k)}
         if step.index == 2:
             return {"verification": await verify_facts(self.llm, run.query, state["contexts"])}
+        synthesis = await synthesize_answer(
+            self.llm,
+            run.query,
+            state["contexts"],
+            state.get("verification", ""),
+        )
         return {
-            "answer": await synthesize_answer(
-                self.llm,
-                run.query,
-                state["contexts"],
-                state.get("verification", ""),
-            )
+            "answer": synthesis.answer,
+            "confidence": synthesis.confidence,
+            "found": synthesis.found,
+            "citations": list(synthesis.citations),
         }
 
     @staticmethod

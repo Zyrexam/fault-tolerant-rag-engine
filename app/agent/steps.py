@@ -1,11 +1,35 @@
+import logging
 import re
 from collections.abc import Sequence
+from dataclasses import dataclass
+from typing import Any
 
 from app.agent.llm_client import AgentLLM
 
+logger = logging.getLogger(__name__)
+
 MAX_SUB_QUERIES = 3
+CITATION_SIMILARITY_THRESHOLD = 0.35
+_INVALID_CITATION_PENALTY = 0.3
+_SEMANTIC_MISMATCH_PENALTY = 0.2
+
 _LIST_PREFIX = re.compile(r"^\s*(?:[-*]|\d+[.)])\s+")
 _CITATION = re.compile(r"\[(\d+)\]")
+_LITERAL_CITATION = re.compile(r"\[([A-Za-z_][A-Za-z0-9_]*)\](?!\()")
+_SENTENCE_SEPARATOR = re.compile(r"((?<=[.!?])\s+|\n+)")
+_TOKEN = re.compile(r"[a-z0-9]+")
+_STOPWORD_TEXT = (
+    "a an and are as at be been being but by can could did do does for from had has have "
+    "he her his how i if in into is it its may might more most must no not of on or our "
+    "out she should so some such than that the their them then there these they this "
+    "those through to under up very was we were what when where which while who will "
+    "with would you your"
+)
+_STOPWORDS = frozenset(_STOPWORD_TEXT.split())
+_REFUSAL = re.compile(
+    r"\b(i (do not|don't) know|not enough (context|information)|no information|"
+    r"cannot answer|can't answer|unable to answer)\b"
+)
 
 _DECOMPOSE_SYSTEM = (
     "You decompose a question into at most 3 independent sub-queries that a "
@@ -16,10 +40,29 @@ _VERIFY_SYSTEM = (
     "verdict: contradictions found, or missing citations, or OK."
 )
 _SYNTHESIZE_SYSTEM = (
-    "You answer the question using only the provided context. Cite sources as "
-    "[n]. Copy exact numbers, codes and names from the context verbatim. If the "
-    "context does not contain the answer, say you do not know."
+    "You answer the question using only the provided context and copy exact "
+    "numbers, codes and names from it verbatim. If the context does not contain "
+    "the answer, say you do not know. You MUST cite using numbers only, like [1] "
+    "or [2]. NEVER write [n] or [x] or [source]. Example: The worker uses backoff "
+    "1, 2, 4 seconds [1]. If you write [n], your answer will be discarded."
 )
+_RETRY_CITATION = (
+    "Your previous answer used [n]. Rewrite the SAME answer but replace [n] with "
+    "the correct number [1] or [2] from the context."
+)
+_RETRY_NO_CITATION = (
+    "Your previous answer had no citations. Rewrite SAME answer but add correct "
+    "[1] or [2] citation from context."
+)
+
+
+@dataclass(frozen=True)
+class SynthesisResult:
+    answer: str
+    confidence: float
+    found: bool
+    citations: tuple[int, ...]
+    literal_stripped: bool
 
 
 def _parse_lines(raw: str) -> list[str]:
@@ -61,29 +104,129 @@ async def verify_facts(llm: AgentLLM, query: str, contexts: Sequence[str]) -> st
     return raw.strip()
 
 
-def _sanitize_citations(text: str, context_count: int) -> str:
-    kept = _CITATION.sub(
-        lambda match: match.group(0)
-        if 1 <= int(match.group(1)) <= context_count
-        else "",
-        text,
+def _content_tokens(text: str) -> set[str]:
+    return {token for token in _TOKEN.findall(text.lower()) if token not in _STOPWORDS}
+
+
+def citation_overlap(sentence: str, chunk: str) -> float:
+    """Share of the sentence's content tokens that also occur in the chunk.
+
+    Numbers must all occur in the chunk: a wrong figure is the clearest sign
+    that the citation does not support the claim, and embeddings score a
+    contradicting number almost as high as a matching one.
+    """
+    sentence_tokens = _content_tokens(sentence)
+    if not sentence_tokens:
+        return 1.0
+    chunk_tokens = _content_tokens(chunk)
+    numbers = {token for token in sentence_tokens if token.isdigit()}
+    if not numbers <= chunk_tokens:
+        return 0.0
+    return len(sentence_tokens & chunk_tokens) / len(sentence_tokens)
+
+
+def _penalize(confidence: float, amount: float) -> float:
+    return max(0.0, round(confidence - amount, 3))
+
+
+def _is_refusal(text: str) -> bool:
+    return not text.strip() or bool(_REFUSAL.search(text.lower()))
+
+
+def check_citations(text: str, contexts: Sequence[str]) -> SynthesisResult:
+    confidence = 1.0
+    kept: list[int] = []
+    stripped = 0
+    literal_stripped = False
+
+    for literal in _LITERAL_CITATION.finditer(text):
+        logger.warning("CITATION_INVALID_LITERAL citation=%s", literal.group(0))
+        confidence = _penalize(confidence, _INVALID_CITATION_PENALTY)
+        stripped += 1
+        literal_stripped = True
+    text = _LITERAL_CITATION.sub("", text)
+
+    def _check(match: re.Match[str], sentence: str) -> str:
+        nonlocal confidence, stripped
+        index = int(match.group(1))
+        if not 1 <= index <= len(contexts):
+            logger.warning(
+                "CITATION_OUT_OF_RANGE citation=%s context_count=%d",
+                match.group(0),
+                len(contexts),
+            )
+            confidence = _penalize(confidence, _INVALID_CITATION_PENALTY)
+            stripped += 1
+            return ""
+        score = citation_overlap(_CITATION.sub("", sentence), contexts[index - 1])
+        if score < CITATION_SIMILARITY_THRESHOLD:
+            logger.warning(
+                "CITATION_SEMANTIC_MISMATCH citation=%s score=%.3f", match.group(0), score
+            )
+            confidence = _penalize(confidence, _SEMANTIC_MISMATCH_PENALTY)
+            stripped += 1
+            return ""
+        logger.info("CITATION_KEPT citation=%s score=%.3f", match.group(0), score)
+        kept.append(index)
+        return match.group(0)
+
+    parts = _SENTENCE_SEPARATOR.split(text)
+    previous = ""
+    for position in range(0, len(parts), 2):
+        sentence = parts[position]
+        # A citation written after a sentence break ("Fact. [1]") belongs to the
+        # preceding sentence, otherwise an empty fragment would always match.
+        if previous and not _content_tokens(_CITATION.sub("", sentence)):
+            sentence = f"{previous} {sentence}"
+        parts[position] = _CITATION.sub(
+            lambda match, sentence=sentence: _check(match, sentence), parts[position]
+        )
+        previous = sentence
+    answer = re.sub(r"[ \t]{2,}", " ", "".join(parts)).strip()
+
+    if not kept and not _is_refusal(answer):
+        logger.warning("CITATION_NOT_GROUNDED answer has no valid citations")
+        return SynthesisResult(
+            "Not grounded in retrieved context", 0.0, False, (), literal_stripped
+        )
+
+    logger.info(
+        "CITATION_CHECK kept=%d stripped=%d confidence=%.3f", len(kept), stripped, confidence
     )
-    return re.sub(r"[ \t]{2,}", " ", kept).strip()
+    return SynthesisResult(answer, confidence, True, tuple(kept), literal_stripped)
+
+
+def _needs_citation_retry(result: SynthesisResult) -> bool:
+    return result.literal_stripped or (not result.citations and not _is_refusal(result.answer))
 
 
 async def synthesize_answer(
     llm: AgentLLM, query: str, contexts: Sequence[str], verification: str
-) -> str:
-    raw = await llm.complete(
-        [
-            {"role": "system", "content": _SYNTHESIZE_SYSTEM},
-            {
-                "role": "user",
-                "content": (
-                    f"Question: {query}\n\nVerification: {verification}\n\n"
-                    f"Context:\n{_context_block(contexts)}"
-                ),
-            },
-        ]
-    )
-    return _sanitize_citations(raw.strip(), len(contexts))
+) -> SynthesisResult:
+    messages: list[dict[str, Any]] = [
+        {"role": "system", "content": _SYNTHESIZE_SYSTEM},
+        {
+            "role": "user",
+            "content": (
+                f"Question: {query}\n\nVerification: {verification}\n\n"
+                f"Context:\n{_context_block(contexts)}"
+            ),
+        },
+    ]
+    raw = await llm.complete(messages)
+    result = check_citations(raw.strip(), contexts)
+    if _needs_citation_retry(result):
+        correction = _RETRY_CITATION if result.literal_stripped else _RETRY_NO_CITATION
+        logger.warning(
+            "LLM_RETRY_CITATION reason=%s",
+            "literal" if result.literal_stripped else "no_citations",
+        )
+        raw = await llm.complete(
+            [
+                *messages,
+                {"role": "assistant", "content": raw.strip()},
+                {"role": "user", "content": correction},
+            ]
+        )
+        result = check_citations(raw.strip(), contexts)
+    return result

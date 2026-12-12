@@ -31,7 +31,7 @@ fault-tolerant-rag-engine/
 │   │   └── agent.py             # POST /v1/agent/run, POST /v1/agent/{run_id}/resume
 │   ├── worker/
 │   │   ├── consumer.py          # Kafka consumer with manual commit, retries & DLQ
-│   │   ├── parser.py            # PDF/Markdown/TXT extraction + recursive chunking
+│   │   ├── parser.py            # PDF/Markdown/TXT extraction + Fixed sliding window chunking, chunk_size=512, chunk_overlap=64 in app/worker/parser.py
 │   │   └── embedder.py          # Batched local ONNX embeddings + atomic DB upsert
 │   ├── retrieval/
 │   │   ├── hybrid.py            # pgvector cosine + Postgres tsvector + RRF merger

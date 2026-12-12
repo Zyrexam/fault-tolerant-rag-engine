@@ -1,4 +1,5 @@
 import asyncio
+import logging
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends
@@ -7,9 +8,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.db.session import get_session
-from app.retrieval.hybrid import retrieve_hybrid, retrieve_vector
+from app.retrieval.hybrid import RetrievalResult, retrieve_hybrid, retrieve_vector
 from app.retrieval.reranker import rerank
 from app.worker.embedder import embed_query
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/v1")
 
@@ -36,6 +39,17 @@ class SearchResponse(BaseModel):
     results: list[SearchResult]
 
 
+def _gate_vector_results(results: list[RetrievalResult], min_score: float) -> list[RetrievalResult]:
+    gated = [result for result in results if result["vector_score"] >= min_score]
+    if results and not gated:
+        logger.warning(
+            "VECTOR_GATE top_score=%.3f min_vector_score=%.3f",
+            results[0]["vector_score"],
+            min_score,
+        )
+    return gated
+
+
 @router.post("/search")
 async def search(
     request: SearchRequest,
@@ -49,6 +63,7 @@ async def search(
             tenant_id=request.tenant_id,
             limit=request.top_k,
         )
+        results = _gate_vector_results(results, settings.min_vector_score)
         confidence = results[0]["vector_score"] if results else 0.0
     else:
         results = await retrieve_hybrid(

@@ -46,12 +46,12 @@
               │                                           │
               └─────────────────────┬─────────────────────┘
                                     ▼
-                    ┌───────────────────────────────┐
-                    │  Crash-Safe Ingestion Worker  │
-                    │  • Recursive text chunking    │
-                    │  • Batched ONNX embeddings    │
-                    │  • Single ACID DB transaction │
-                    └───────────────┬───────────────┘
+                    ┌────────────────────────────────────────────────────────────────────────────────────────────┐
+                    │  Crash-Safe Ingestion Worker                                                               │
+                    │  • Fixed sliding window chunking, chunk_size=512, chunk_overlap=64 in app/worker/parser.py │
+                    │  • Batched ONNX embeddings                                                                 │
+                    │  • Single ACID DB transaction                                                              │
+                    └──────────────────────────────────────────────┬─────────────────────────────────────────────┘
                                     ▼
   ┌────────────────────────────────────────────────────────────────────────────────┐
   │                        PostgreSQL 16 (Unified Storage)                         │

@@ -1,8 +1,11 @@
+import logging
 from typing import Any
 
 import httpx
 
 from app.config import Settings, settings
+
+logger = logging.getLogger(__name__)
 
 OLLAMA_BASE_URL = "http://127.0.0.1:11434/v1"
 
@@ -30,6 +33,7 @@ class LLMClient(AgentLLM):
         headers = {"Content-Type": "application/json"}
         if self.api_key:
             headers["Authorization"] = f"Bearer {self.api_key}"
+        logger.info("LLM_REQUEST model=%s messages=%d", self.model, len(messages))
         response = await self._client.post(
             f"{self.base_url}/chat/completions",
             json={"model": self.model, "messages": messages, "temperature": 0.0},

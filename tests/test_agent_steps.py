@@ -1,15 +1,24 @@
-from app.agent.steps import _sanitize_citations
+from app.agent.steps import check_citations
+
+CONTEXT = "Transient failures retry with backoff 1, 2, 4 seconds before giving up."
 
 
 def test_citations_outside_the_context_are_removed() -> None:
-    assert _sanitize_citations("Fact [1] and invented [99] and [2].", 2) == (
-        "Fact [1] and invented and [2]."
-    )
+    result = check_citations("The backoff is 1, 2, 4 seconds [1] and invented [99].", [CONTEXT])
+
+    assert "[99]" not in result.answer
+    assert result.citations == (1,)
 
 
-def test_zero_and_negative_like_citations_are_removed() -> None:
-    assert _sanitize_citations("A [0] B [1]", 1) == "A B [1]"
+def test_zero_citations_are_removed() -> None:
+    result = check_citations("backoff [0] and [1]", [CONTEXT])
+
+    assert "[0]" not in result.answer
+    assert result.citations == (1,)
 
 
 def test_valid_citations_are_untouched() -> None:
-    assert _sanitize_citations("Only [1] and [2]", 2) == "Only [1] and [2]"
+    result = check_citations("backoff [1] and retry [2]", [CONTEXT, CONTEXT])
+
+    assert result.answer == "backoff [1] and retry [2]"
+    assert result.citations == (1, 2)

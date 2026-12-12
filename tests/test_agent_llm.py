@@ -1,9 +1,19 @@
+import logging
+import os
 from typing import Any
 
 import pytest
 
-from app.agent.llm_client import LLMClient, MockAgentLLM, build_agent_llm
+from app.agent.llm_client import OLLAMA_BASE_URL, LLMClient, MockAgentLLM, build_agent_llm
+from app.agent.steps import synthesize_answer
 from app.config import Settings
+
+CONTEXTS = [
+    "Transient failures retry with backoff 1, 2, 4 seconds before the job is "
+    "sent to the dead letter queue.",
+    "Documents are ingested through Kafka, then the worker parses, chunks and "
+    "embeds them into Postgres with pgvector.",
+]
 
 
 def _settings(**overrides: Any) -> Settings:
@@ -40,3 +50,22 @@ async def test_the_default_endpoint_is_local_ollama() -> None:
     assert isinstance(client, LLMClient)
     assert client.base_url == "http://127.0.0.1:11434/v1"
     await client.close()
+
+
+async def test_real_ollama_answer_goes_through_the_citation_check(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    model = os.environ.get("AGENT_LLM_MODEL", "qwen2.5:1.5b")
+    async with LLMClient(OLLAMA_BASE_URL, model) as llm:
+        with caplog.at_level(logging.INFO):
+            result = await synthesize_answer(
+                llm, "What retry backoff does the worker use?", CONTEXTS, "OK"
+            )
+
+    assert result.answer
+    assert "Question:" not in result.answer
+    assert "Context:" not in result.answer
+    assert f"LLM_REQUEST model={model}" in caplog.text
+    assert "CITATION_CHECK" in caplog.text or "CITATION_NOT_GROUNDED" in caplog.text
+    for citation in result.citations:
+        assert 1 <= citation <= len(CONTEXTS)

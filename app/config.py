@@ -39,6 +39,9 @@ class Settings(BaseSettings):
     fusion_k: int = 15
     top_k: int = 5
     min_rerank_score: float = -10.0
+    # Cosine similarity. Calibrated on sample_docs: unrelated queries top out at
+    # 0.54 while every gold question's best chunk scores at least 0.59.
+    min_vector_score: float = 0.55
 
     @model_validator(mode="after")
     def _overlap_within_chunk(self) -> Self:
