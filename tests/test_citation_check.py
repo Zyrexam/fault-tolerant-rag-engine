@@ -96,3 +96,25 @@ def test_retry_is_skipped_for_a_refusal_or_a_valid_citation() -> None:
 
     assert _needs_citation_retry(refusal) is False
     assert _needs_citation_retry(valid) is False
+
+
+def test_a_bare_citation_is_rejected(caplog: pytest.LogCaptureFixture) -> None:
+    with caplog.at_level(logging.WARNING):
+        result = check_citations("[2]", [CHUNK])
+
+    assert result.found is False
+    assert result.citations == ()
+    assert result.answer == "Not grounded in retrieved context"
+    assert result.bare_rejected is True
+    assert "BARE_CITATION_REJECTED citation=[2]" in caplog.text
+
+
+def test_a_bare_citation_triggers_the_retry() -> None:
+    assert _needs_citation_retry(check_citations("[2]", [CHUNK])) is True
+
+
+def test_a_citation_after_a_claim_is_not_bare() -> None:
+    result = check_citations("The retry uses backoff. [1]", [CHUNK])
+
+    assert result.citations == (1,)
+    assert result.bare_rejected is False

@@ -59,6 +59,7 @@ _RETRY_NO_CITATION = (
     "Your previous answer had no citations. Rewrite SAME answer but add correct "
     "[1] or [2] citation from context."
 )
+_RETRY_BARE = "Answer with a full sentence, not just a citation."
 
 
 @dataclass(frozen=True)
@@ -68,6 +69,7 @@ class SynthesisResult:
     found: bool
     citations: tuple[int, ...]
     literal_stripped: bool
+    bare_rejected: bool
 
 
 def _parse_lines(raw: str) -> list[str]:
@@ -157,6 +159,7 @@ def check_citations(text: str, contexts: Sequence[str]) -> SynthesisResult:
     kept: list[int] = []
     stripped = 0
     literal_stripped = False
+    bare_rejected = False
 
     for literal in _LITERAL_CITATION.finditer(text):
         logger.warning("CITATION_INVALID_LITERAL citation=%s", literal.group(0))
@@ -166,8 +169,16 @@ def check_citations(text: str, contexts: Sequence[str]) -> SynthesisResult:
     text = _LITERAL_CITATION.sub("", text)
 
     def _validate(match: re.Match[str], claim: str, kept_here: set[int]) -> str:
-        nonlocal confidence, stripped
+        nonlocal confidence, stripped, bare_rejected
         index = int(match.group(1))
+        # A citation with no content word behind it supports nothing: "[3]" is
+        # not an answer, and an empty claim would otherwise match every chunk.
+        if not _content_tokens(claim):
+            logger.warning("BARE_CITATION_REJECTED citation=%s", match.group(0))
+            confidence = _penalize(confidence, _INVALID_CITATION_PENALTY)
+            stripped += 1
+            bare_rejected = True
+            return ""
         if not 1 <= index <= len(contexts):
             logger.warning(
                 "CITATION_OUT_OF_RANGE citation=%s context_count=%d",
@@ -232,23 +243,39 @@ def check_citations(text: str, contexts: Sequence[str]) -> SynthesisResult:
         previous = sentence
     answer = re.sub(r"[ \t]{2,}", " ", "".join(parts)).strip()
 
+    if bare_rejected and not kept:
+        logger.warning("CITATION_NOT_GROUNDED answer has no valid citations")
+        return SynthesisResult(
+            "Not grounded in retrieved context", 0.0, False, (), literal_stripped, True
+        )
     if is_refusal(answer):
         logger.info("CITATION_REFUSAL answer=%r", answer)
-        return SynthesisResult(answer, 0.0, False, (), literal_stripped)
+        return SynthesisResult(answer, 0.0, False, (), literal_stripped, bare_rejected)
     if not kept:
         logger.warning("CITATION_NOT_GROUNDED answer has no valid citations")
         return SynthesisResult(
-            "Not grounded in retrieved context", 0.0, False, (), literal_stripped
+            "Not grounded in retrieved context",
+            0.0,
+            False,
+            (),
+            literal_stripped,
+            bare_rejected,
         )
 
     logger.info(
         "CITATION_CHECK kept=%d stripped=%d confidence=%.3f", len(kept), stripped, confidence
     )
-    return SynthesisResult(answer, confidence, True, tuple(kept), literal_stripped)
+    return SynthesisResult(
+        answer, confidence, True, tuple(kept), literal_stripped, bare_rejected
+    )
 
 
 def _needs_citation_retry(result: SynthesisResult) -> bool:
-    return result.literal_stripped or (not result.citations and not is_refusal(result.answer))
+    return (
+        result.bare_rejected
+        or result.literal_stripped
+        or (not result.citations and not is_refusal(result.answer))
+    )
 
 
 async def synthesize_answer(
@@ -268,14 +295,18 @@ async def synthesize_answer(
     echo = _echo_match(query, raw.strip(), contexts)
     if echo is not None:
         logger.warning("ECHO_DETECTED chunk=[%d] similarity=%.3f", *echo)
-        return SynthesisResult("Not grounded in retrieved context", 0.0, False, (), False)
+        return SynthesisResult(
+            "Not grounded in retrieved context", 0.0, False, (), False, False
+        )
     result = check_citations(raw.strip(), contexts)
     if _needs_citation_retry(result):
-        correction = _RETRY_CITATION if result.literal_stripped else _RETRY_NO_CITATION
-        logger.warning(
-            "LLM_RETRY_CITATION reason=%s",
-            "literal" if result.literal_stripped else "no_citations",
-        )
+        if result.bare_rejected:
+            correction, reason = _RETRY_BARE, "bare"
+        elif result.literal_stripped:
+            correction, reason = _RETRY_CITATION, "literal"
+        else:
+            correction, reason = _RETRY_NO_CITATION, "no_citations"
+        logger.warning("LLM_RETRY_CITATION reason=%s", reason)
         raw = await llm.complete(
             [
                 *messages,
@@ -286,6 +317,8 @@ async def synthesize_answer(
         echo = _echo_match(query, raw.strip(), contexts)
         if echo is not None:
             logger.warning("ECHO_DETECTED chunk=[%d] similarity=%.3f", *echo)
-            return SynthesisResult("Not grounded in retrieved context", 0.0, False, (), False)
+            return SynthesisResult(
+                "Not grounded in retrieved context", 0.0, False, (), False, False
+            )
         result = check_citations(raw.strip(), contexts)
     return result

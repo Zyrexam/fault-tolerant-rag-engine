@@ -40,6 +40,7 @@ TOP_K = 5
 DECLINED = {"Not found in docs", "Not grounded in retrieved context"}
 
 _TOKEN = re.compile(r"[a-z0-9]+")
+_CITATION_MARKER = re.compile(r"\[\d+\]")
 _STOPWORDS = frozenset(
     "a an and are as at be by can could did do does for from had has have how i if in "
     "is it its may might more most must no not of on or our should so some than that "
@@ -91,6 +92,10 @@ def _containment(answer: str, chunk: str) -> float:
     if not answer_tokens:
         return 0.0
     return len(answer_tokens & _tokens(chunk)) / len(answer_tokens)
+
+
+def _is_bare(answer: str) -> bool:
+    return not _tokens(_CITATION_MARKER.sub("", answer))
 
 
 def _relevancy(question: str, answer: str) -> float:
@@ -192,6 +197,8 @@ async def _evaluate(model: str) -> dict[str, Any]:
                 precision = any(marker in ranked[0]["content"] for marker in markers)
             support = _support(answer, contexts)
             declined = answer in DECLINED or is_refusal(answer)
+            # A bare citation is an empty answer, not a faithful one.
+            bare = found and _is_bare(answer)
             rows.append(
                 {
                     "kind": kind,
@@ -202,9 +209,11 @@ async def _evaluate(model: str) -> dict[str, Any]:
                     "confidence": synthesis.get("confidence", 0.0),
                     "citations": citations,
                     "answer": answer,
-                    "faithful": declined or support >= 0.35,
-                    "review": found and 0.35 <= support < 0.6,
-                    "relevancy": _relevancy(question, answer),
+                    "bare": bare,
+                    "hallucinated": kind == "NOT" and found,
+                    "faithful": False if bare else (declined or support >= 0.35),
+                    "review": bare or (found and 0.35 <= support < 0.6),
+                    "relevancy": 0.0 if bare else _relevancy(question, answer),
                     "context_precision": precision,
                     **run,
                 }
@@ -220,7 +229,7 @@ async def _evaluate(model: str) -> dict[str, Any]:
 
     in_rows = [row for row in rows if row["kind"] == "IN"]
     not_rows = [row for row in rows if row["kind"] == "NOT"]
-    hallucinated = sum(1 for row in not_rows if row["found"])
+    hallucinated = sum(1 for row in rows if row["hallucinated"])
     metrics = {
         "questions": len(rows),
         "faithfulness": round(sum(row["faithful"] for row in rows) / len(rows), 4),
