@@ -81,6 +81,7 @@ async def _seed(engine: AsyncEngine) -> None:
         await session.commit()
 
 
+@pytest.mark.requires_ollama
 async def test_agent_gate_blocks_off_corpus(
     db: AsyncEngine, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -104,6 +105,7 @@ async def test_agent_gate_blocks_off_corpus(
     assert "AGENT_GATE_TRIGGERED" in caplog.text
 
 
+@pytest.mark.requires_ollama
 async def test_echo_rejected(caplog: pytest.LogCaptureFixture) -> None:
     llm = LLMClient(OLLAMA_BASE_URL, MODEL)
     contexts = [CHUNKS[0], ECHO_CONTEXT]
