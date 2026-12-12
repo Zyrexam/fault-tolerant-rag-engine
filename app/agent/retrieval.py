@@ -1,4 +1,5 @@
 import asyncio
+import logging
 from collections.abc import Awaitable, Callable, Sequence
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -7,6 +8,8 @@ from app.config import settings
 from app.retrieval.hybrid import retrieve_hybrid
 from app.retrieval.reranker import rerank
 from app.worker.embedder import embed_query
+
+logger = logging.getLogger(__name__)
 
 RetrieveFn = Callable[[str, str], Awaitable[list[str]]]
 
@@ -39,6 +42,20 @@ def make_retriever(
             embedding = await asyncio.to_thread(embed_query, query)
             fused = await retrieve_hybrid(session, embedding, query, tenant_id=tenant_id)
             ranked = await rerank(query, fused, top_k=top_k)
+        if not ranked:
+            return []
+        top = ranked[0]
+        if (
+            top["rerank_score"] < settings.min_rerank_score
+            or top["vector_score"] < settings.min_vector_score
+        ):
+            logger.warning(
+                "AGENT_GATE_TRIGGERED top_score=%.4f rerank_score=%.4f vector_score=%.4f",
+                top["rerank_score"],
+                top["rerank_score"],
+                top["vector_score"],
+            )
+            return []
         return [result["content"] for result in ranked]
 
     return retrieve

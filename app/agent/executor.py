@@ -73,14 +73,19 @@ class CheckpointStore(Protocol):
 class _Step:
     index: int
     name: str
-    uses_llm: bool
+
+
+@dataclass(frozen=True)
+class StepOutcome:
+    output: dict[str, Any]
+    llm_calls: int
 
 
 STEPS: tuple[_Step, ...] = (
-    _Step(0, "decompose_query", uses_llm=True),
-    _Step(1, "hybrid_retrieve", uses_llm=False),
-    _Step(2, "fact_verify", uses_llm=True),
-    _Step(3, "synthesize_answer", uses_llm=True),
+    _Step(0, "decompose_query"),
+    _Step(1, "hybrid_retrieve"),
+    _Step(2, "fact_verify"),
+    _Step(3, "synthesize_answer"),
 )
 
 
@@ -133,7 +138,7 @@ class AgentExecutor:
             try:
                 if self.fail_at_step == step.index:
                     raise RuntimeError(f"injected failure at step {step.index}")
-                output = await self._run_step(step, run, state)
+                outcome = await self._run_step(step, run, state)
             except Exception as exc:
                 AGENT_STEPS.labels("failed").inc()
                 await self.store.save_step(
@@ -148,51 +153,65 @@ class AgentExecutor:
                 )
                 raise
 
-            if step.uses_llm:
-                total += 1
+            total += outcome.llm_calls
             await self.store.save_step(
                 run_id,
                 step.index,
                 step.name,
                 step_input,
-                output,
+                outcome.output,
                 StepStatus.COMPLETED,
                 (time.perf_counter() - started) * 1000,
                 RunProgress(RunStatus.RUNNING, None, total, replayed),
             )
             AGENT_STEPS.labels("executed").inc()
-            state.update(output)
+            state.update(outcome.output)
 
         answer = state.get("answer")
         progress = RunProgress(RunStatus.COMPLETED, answer, total, replayed)
         await self.store.update_run(run_id, progress)
         return AgentOutcome(run_id, progress.status, answer, total, replayed)
 
-    async def _run_step(
-        self, step: _Step, run: RunRecord, state: dict[str, Any]
-    ) -> dict[str, Any]:
+    async def _run_step(self, step: _Step, run: RunRecord, state: dict[str, Any]) -> StepOutcome:
         if step.index == 0:
-            return {"sub_queries": await decompose_query(self.llm, run.query)}
+            return StepOutcome({"sub_queries": await decompose_query(self.llm, run.query)}, 1)
         if step.index == 1:
             ranked_lists = [
-                await self.retrieve(run.tenant_id, sub_query)
-                for sub_query in state["sub_queries"]
+                await self.retrieve(run.tenant_id, sub_query) for sub_query in state["sub_queries"]
             ]
-            return {"contexts": multi_query_rrf(ranked_lists, top_k=self.fusion_k)}
+            contexts = multi_query_rrf(ranked_lists, top_k=self.fusion_k)
+            return StepOutcome({"contexts": contexts}, 0)
+        if not state["contexts"]:
+            if step.index == 2:
+                return StepOutcome({"verification": ""}, 0)
+            return StepOutcome(
+                {
+                    "answer": "Not found in docs",
+                    "confidence": 0.0,
+                    "found": False,
+                    "citations": [],
+                },
+                0,
+            )
         if step.index == 2:
-            return {"verification": await verify_facts(self.llm, run.query, state["contexts"])}
+            return StepOutcome(
+                {"verification": await verify_facts(self.llm, run.query, state["contexts"])}, 1
+            )
         synthesis = await synthesize_answer(
             self.llm,
             run.query,
             state["contexts"],
             state.get("verification", ""),
         )
-        return {
-            "answer": synthesis.answer,
-            "confidence": synthesis.confidence,
-            "found": synthesis.found,
-            "citations": list(synthesis.citations),
-        }
+        return StepOutcome(
+            {
+                "answer": synthesis.answer,
+                "confidence": synthesis.confidence,
+                "found": synthesis.found,
+                "citations": list(synthesis.citations),
+            },
+            1,
+        )
 
     @staticmethod
     def _step_input(step: _Step, run: RunRecord, state: dict[str, Any]) -> dict[str, Any]:

@@ -2,6 +2,7 @@ import logging
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
+from difflib import SequenceMatcher
 from typing import Any
 
 from app.agent.llm_client import AgentLLM
@@ -10,6 +11,7 @@ logger = logging.getLogger(__name__)
 
 MAX_SUB_QUERIES = 3
 CITATION_SIMILARITY_THRESHOLD = 0.35
+ECHO_SIMILARITY_THRESHOLD = 0.85
 _INVALID_CITATION_PENALTY = 0.3
 _SEMANTIC_MISMATCH_PENALTY = 0.2
 
@@ -28,8 +30,10 @@ _STOPWORD_TEXT = (
 _STOPWORDS = frozenset(_STOPWORD_TEXT.split())
 _REFUSAL = re.compile(
     r"\b(i (do not|don't) know|not enough (context|information)|no information|"
-    r"cannot answer|can't answer|unable to answer)\b"
+    r"cannot answer|can't answer|unable to answer|not found|not in (the )?context|"
+    r"insufficient context)\b"
 )
+_ECHO_REQUEST = re.compile(r"\b(quote|show)\b", re.IGNORECASE)
 
 _DECOMPOSE_SYSTEM = (
     "You decompose a question into at most 3 independent sub-queries that a "
@@ -129,8 +133,22 @@ def _penalize(confidence: float, amount: float) -> float:
     return max(0.0, round(confidence - amount, 3))
 
 
-def _is_refusal(text: str) -> bool:
+def is_refusal(text: str) -> bool:
     return not text.strip() or bool(_REFUSAL.search(text.lower()))
+
+
+def _echo_match(query: str, answer: str, contexts: Sequence[str]) -> tuple[int, float] | None:
+    if _ECHO_REQUEST.search(query):
+        return None
+    normalized = " ".join(answer.lower().split())
+    if not normalized:
+        return None
+    index, ratio = 0, 0.0
+    for position, context in enumerate(contexts, start=1):
+        candidate = SequenceMatcher(None, normalized, " ".join(context.lower().split())).ratio()
+        if candidate > ratio:
+            index, ratio = position, candidate
+    return (index, ratio) if ratio > ECHO_SIMILARITY_THRESHOLD else None
 
 
 def check_citations(text: str, contexts: Sequence[str]) -> SynthesisResult:
@@ -184,7 +202,10 @@ def check_citations(text: str, contexts: Sequence[str]) -> SynthesisResult:
         previous = sentence
     answer = re.sub(r"[ \t]{2,}", " ", "".join(parts)).strip()
 
-    if not kept and not _is_refusal(answer):
+    if is_refusal(answer):
+        logger.info("CITATION_REFUSAL answer=%r", answer)
+        return SynthesisResult(answer, 0.0, False, (), literal_stripped)
+    if not kept:
         logger.warning("CITATION_NOT_GROUNDED answer has no valid citations")
         return SynthesisResult(
             "Not grounded in retrieved context", 0.0, False, (), literal_stripped
@@ -197,7 +218,7 @@ def check_citations(text: str, contexts: Sequence[str]) -> SynthesisResult:
 
 
 def _needs_citation_retry(result: SynthesisResult) -> bool:
-    return result.literal_stripped or (not result.citations and not _is_refusal(result.answer))
+    return result.literal_stripped or (not result.citations and not is_refusal(result.answer))
 
 
 async def synthesize_answer(
@@ -214,6 +235,10 @@ async def synthesize_answer(
         },
     ]
     raw = await llm.complete(messages)
+    echo = _echo_match(query, raw.strip(), contexts)
+    if echo is not None:
+        logger.warning("ECHO_DETECTED chunk=[%d] similarity=%.3f", *echo)
+        return SynthesisResult("Not grounded in retrieved context", 0.0, False, (), False)
     result = check_citations(raw.strip(), contexts)
     if _needs_citation_retry(result):
         correction = _RETRY_CITATION if result.literal_stripped else _RETRY_NO_CITATION
@@ -228,5 +253,9 @@ async def synthesize_answer(
                 {"role": "user", "content": correction},
             ]
         )
+        echo = _echo_match(query, raw.strip(), contexts)
+        if echo is not None:
+            logger.warning("ECHO_DETECTED chunk=[%d] similarity=%.3f", *echo)
+            return SynthesisResult("Not grounded in retrieved context", 0.0, False, (), False)
         result = check_citations(raw.strip(), contexts)
     return result

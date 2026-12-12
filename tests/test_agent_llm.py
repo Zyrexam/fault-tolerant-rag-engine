@@ -66,6 +66,9 @@ async def test_real_ollama_answer_goes_through_the_citation_check(
     assert "Question:" not in result.answer
     assert "Context:" not in result.answer
     assert f"LLM_REQUEST model={model}" in caplog.text
-    assert "CITATION_CHECK" in caplog.text or "CITATION_NOT_GROUNDED" in caplog.text
+    assert any(
+        tag in caplog.text
+        for tag in ("CITATION_CHECK", "CITATION_NOT_GROUNDED", "CITATION_REFUSAL")
+    )
     for citation in result.citations:
         assert 1 <= citation <= len(CONTEXTS)
