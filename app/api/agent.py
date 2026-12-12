@@ -3,7 +3,12 @@ import uuid
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
-from app.agent.executor import AgentExecutor, AgentOutcome, PostgresCheckpointStore
+from app.agent.executor import (
+    AgentExecutor,
+    AgentOutcome,
+    PostgresCheckpointStore,
+    RunLocked,
+)
 from app.agent.llm_client import build_agent_llm
 from app.agent.retrieval import make_retriever
 from app.db.models import RunStatus
@@ -60,4 +65,6 @@ async def resume_agent(run_id: str) -> AgentRunResponse:
         outcome = await executor.resume(parsed)
     except LookupError as exc:
         raise HTTPException(404, "run not found") from exc
+    except RunLocked as exc:
+        raise HTTPException(409, "run is already executing") from exc
     return _to_response(outcome)

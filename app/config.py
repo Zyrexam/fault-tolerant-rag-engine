@@ -34,14 +34,18 @@ class Settings(BaseSettings):
     agent_llm_model: str = ""
     agent_llm_api_key: str = ""
 
+    api_key: str = ""
+
     rrf_k: int = 60
     candidate_k: int = 20
     fusion_k: int = 15
     top_k: int = 5
-    min_rerank_score: float = -10.0
-    # Cosine similarity. Calibrated on sample_docs: unrelated queries top out at
-    # 0.54 while every gold question's best chunk scores at least 0.59.
-    min_vector_score: float = 0.55
+    # Cross-encoder logit. On sample_docs the 10 unrelated questions stay at or
+    # below -10.01 while the weakest gold question scores -9.82.
+    min_rerank_score: float = -9.9
+    # Cosine similarity. On sample_docs the 10 unrelated questions top out at
+    # 0.52 while the 10 gold questions score at least 0.61.
+    min_vector_score: float = 0.57
 
     @model_validator(mode="after")
     def _overlap_within_chunk(self) -> Self:

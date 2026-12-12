@@ -1,23 +1,43 @@
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, Response
+from fastapi import FastAPI, Request, Response
+from fastapi.responses import JSONResponse
 
 from app import metrics
 from app.api import agent, documents, search
+from app.config import settings
 from app.db.session import init_db
+from app.worker import consumer
+
+_OPEN_PATHS = frozenset({"/healthz"})
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncGenerator[None]:
     await init_db()
     yield
+    await documents.stop_producer()
+    await consumer.stop_producer()
 
 
 app = FastAPI(title="Fault-Tolerant RAG Engine", lifespan=lifespan)
 app.include_router(documents.router)
 app.include_router(search.router)
 app.include_router(agent.router)
+
+
+@app.middleware("http")
+async def api_key_guard(
+    request: Request, call_next: Callable[[Request], Awaitable[Response]]
+) -> Response:
+    if (
+        settings.api_key
+        and request.url.path not in _OPEN_PATHS
+        and request.headers.get("x-api-key") != settings.api_key
+    ):
+        return JSONResponse({"detail": "invalid or missing API key"}, status_code=401)
+    return await call_next(request)
 
 
 @app.get("/healthz")

@@ -1,6 +1,7 @@
 import asyncio
 import hashlib
 import json
+import logging
 import os
 from pathlib import Path
 from typing import Annotated, Literal
@@ -19,10 +20,13 @@ from app.db.models import Document, DocumentStatus, IngestionJob
 from app.db.session import session_factory
 from app.metrics import UPLOADS
 
+logger = logging.getLogger(__name__)
+
 router = APIRouter(prefix="/v1")
 
 ALLOWED_EXTENSIONS = {".pdf", ".md", ".txt"}
 _CHUNK_BYTES = 1 << 20
+MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 
 _minio: Minio | None = None
 _producer: AIOKafkaProducer | None = None
@@ -78,9 +82,24 @@ async def _get_producer() -> AIOKafkaProducer:
     return _producer
 
 
+async def stop_producer() -> None:
+    global _producer
+    async with _producer_lock:
+        if _producer is not None:
+            await _producer.stop()
+            _producer = None
+            logger.warning("PRODUCER_STOPPED")
+
+
 async def _hash_file(upload: UploadFile) -> str:
+    if upload.size is not None and upload.size > MAX_UPLOAD_BYTES:
+        raise HTTPException(413, "file exceeds the 10 MB limit")
     digest = hashlib.sha256()
+    total = 0
     while chunk := await upload.read(_CHUNK_BYTES):
+        total += len(chunk)
+        if total > MAX_UPLOAD_BYTES:
+            raise HTTPException(413, "file exceeds the 10 MB limit")
         digest.update(chunk)
     return digest.hexdigest()
 

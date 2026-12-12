@@ -1,5 +1,6 @@
 import asyncio
 import json
+import logging
 import traceback
 import uuid
 from typing import Any
@@ -16,10 +17,21 @@ from app.metrics import WORKER
 from app.worker.embedder import embed_documents
 from app.worker.parser import ParseError, chunk_text, parse_to_text
 
+logger = logging.getLogger(__name__)
+
 RETRY_BACKOFFS = [1, 2, 4]
 
 _producer: AIOKafkaProducer | None = None
 _producer_lock = asyncio.Lock()
+
+
+async def stop_producer() -> None:
+    global _producer
+    async with _producer_lock:
+        if _producer is not None:
+            await _producer.stop()
+            _producer = None
+            logger.warning("PRODUCER_STOPPED")
 
 
 async def _get_producer() -> AIOKafkaProducer:
