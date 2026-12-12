@@ -27,19 +27,22 @@ jobs:
           path: ~/.cache/fastembed
           key: fastembed-${{ runner.os }}-${{ hashFiles('app/config.py') }}
 
-      - name: Start Postgres, Kafka and MinIO
-        run: docker compose up -d postgres kafka minio
+      - name: Start Postgres
+        run: docker compose up -d postgres
 
       - name: Wait for Postgres
         run: |
-          for attempt in $(seq 1 60); do
+          for attempt in $(seq 1 150); do
             if docker compose exec -T postgres pg_isready -U rag -d rag; then
               exit 0
             fi
             sleep 2
           done
-          docker compose logs
+          docker compose logs postgres
           exit 1
+
+      - name: Start Kafka and MinIO
+        run: docker compose up -d kafka minio
 
       - name: Lint
         run: ruff check app tests
