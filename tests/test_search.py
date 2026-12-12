@@ -3,7 +3,7 @@ from typing import Any
 
 from fastapi.testclient import TestClient
 
-from app.api.search import _gate_vector_results
+from app.api.search import _gate_results
 from app.main import app
 from app.retrieval.hybrid import RetrievalResult
 
@@ -153,8 +153,9 @@ def _vector_result(content: str, score: float) -> RetrievalResult:
 
 
 def test_vector_gate_keeps_results_at_or_above_the_threshold() -> None:
-    gated = _gate_vector_results(
-        [_vector_result("strong", 0.68), _vector_result("noise", 0.4)], 0.55
+    gated = _gate_results(
+        [_vector_result("strong", 0.68), _vector_result("noise", 0.4)],
+        min_vector_score=0.57,
     )
 
     assert [result["content"] for result in gated] == ["strong"]
@@ -162,10 +163,46 @@ def test_vector_gate_keeps_results_at_or_above_the_threshold() -> None:
 
 def test_vector_gate_drops_all_and_logs_when_the_top_score_is_low(caplog: Any) -> None:
     with caplog.at_level(logging.WARNING):
-        gated = _gate_vector_results([_vector_result("noise", 0.42)], 0.55)
+        gated = _gate_results([_vector_result("noise", 0.42)], min_vector_score=0.57)
 
     assert gated == []
-    assert "VECTOR_GATE top_score=0.420 min_vector_score=0.550" in caplog.text
+    assert "GATE_TRIGGERED" in caplog.text
+
+
+def test_hybrid_gate_passes_when_only_rerank_is_strong(caplog: Any) -> None:
+    result = RetrievalResult(
+        content="rrf",
+        vector_score=0.568,
+        bm25_score=0.0,
+        rrf_score=0.01,
+        rerank_score=-6.82,
+    )
+
+    with caplog.at_level(logging.INFO):
+        gated = _gate_results(
+            [result], min_vector_score=0.57, min_rerank_score=-9.9
+        )
+
+    assert [item["content"] for item in gated] == ["rrf"]
+    assert "GATE_PASS reason=rerank" in caplog.text
+
+
+def test_hybrid_gate_triggers_only_when_both_signals_are_weak(caplog: Any) -> None:
+    result = RetrievalResult(
+        content="noise",
+        vector_score=0.42,
+        bm25_score=0.0,
+        rrf_score=0.01,
+        rerank_score=-11.0,
+    )
+
+    with caplog.at_level(logging.WARNING):
+        gated = _gate_results(
+            [result], min_vector_score=0.57, min_rerank_score=-9.9
+        )
+
+    assert gated == []
+    assert "GATE_TRIGGERED" in caplog.text
 
 
 async def test_search_hybrid_gates_below_threshold(monkeypatch: Any) -> None:
@@ -183,7 +220,9 @@ async def test_search_hybrid_gates_below_threshold(monkeypatch: Any) -> None:
         top_k: int = 5,
         encoder: object | None = None,
     ) -> list[RetrievalResult]:
-        return [{**result, "rerank_score": -11.0} for result in results]
+        return [
+            {**result, "rerank_score": -11.0, "vector_score": 0.4} for result in results
+        ]
 
     monkeypatch.setattr("app.api.search.embed_query", lambda query: [0.1])
     monkeypatch.setattr("app.api.search.retrieve_hybrid", fake_hybrid)

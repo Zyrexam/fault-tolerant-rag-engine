@@ -46,9 +46,10 @@ _VERIFY_SYSTEM = (
 _SYNTHESIZE_SYSTEM = (
     "You answer the question using only the provided context and copy exact "
     "numbers, codes and names from it verbatim. If the context does not contain "
-    "the answer, say you do not know. You MUST cite using numbers only, like [1] "
-    "or [2]. NEVER write [n] or [x] or [source]. Example: The worker uses backoff "
-    "1, 2, 4 seconds [1]. If you write [n], your answer will be discarded."
+    "the answer, say you do not know. Answer in at most two sentences and never "
+    "repeat the context text. You MUST cite using numbers only, like [1] or [2]. "
+    "NEVER write [n] or [x] or [source]. Example: The worker uses backoff 1, 2, 4 "
+    "seconds [1]. If you write [n], your answer will be discarded."
 )
 _RETRY_CITATION = (
     "Your previous answer used [n]. Rewrite the SAME answer but replace [n] with "
@@ -164,7 +165,7 @@ def check_citations(text: str, contexts: Sequence[str]) -> SynthesisResult:
         literal_stripped = True
     text = _LITERAL_CITATION.sub("", text)
 
-    def _check(match: re.Match[str], sentence: str) -> str:
+    def _validate(match: re.Match[str], claim: str, kept_here: set[int]) -> str:
         nonlocal confidence, stripped
         index = int(match.group(1))
         if not 1 <= index <= len(contexts):
@@ -176,29 +177,58 @@ def check_citations(text: str, contexts: Sequence[str]) -> SynthesisResult:
             confidence = _penalize(confidence, _INVALID_CITATION_PENALTY)
             stripped += 1
             return ""
-        score = citation_overlap(_CITATION.sub("", sentence), contexts[index - 1])
-        if score < CITATION_SIMILARITY_THRESHOLD:
+        score = citation_overlap(claim, contexts[index - 1])
+        if score >= CITATION_SIMILARITY_THRESHOLD:
+            logger.info("CITATION_KEPT citation=%s score=%.3f", match.group(0), score)
+            kept.append(index)
+            kept_here.add(index)
+            return match.group(0)
+        best_index, best_score = 0, 0.0
+        for position, context in enumerate(contexts, start=1):
+            candidate = citation_overlap(claim, context)
+            if candidate > best_score:
+                best_index, best_score = position, candidate
+        if (
+            best_index
+            and best_score >= CITATION_SIMILARITY_THRESHOLD
+            and best_index not in kept_here
+        ):
             logger.warning(
-                "CITATION_SEMANTIC_MISMATCH citation=%s score=%.3f", match.group(0), score
+                "CITATION_REMAPPED citation=%s -> [%d] score=%.3f",
+                match.group(0),
+                best_index,
+                best_score,
             )
-            confidence = _penalize(confidence, _SEMANTIC_MISMATCH_PENALTY)
-            stripped += 1
-            return ""
-        logger.info("CITATION_KEPT citation=%s score=%.3f", match.group(0), score)
-        kept.append(index)
-        return match.group(0)
+            kept.append(best_index)
+            kept_here.add(best_index)
+            return f"[{best_index}]"
+        logger.warning(
+            "CITATION_SEMANTIC_MISMATCH citation=%s score=%.3f", match.group(0), score
+        )
+        confidence = _penalize(confidence, _SEMANTIC_MISMATCH_PENALTY)
+        stripped += 1
+        return ""
 
     parts = _SENTENCE_SEPARATOR.split(text)
     previous = ""
     for position in range(0, len(parts), 2):
-        sentence = parts[position]
-        # A citation written after a sentence break ("Fact. [1]") belongs to the
-        # preceding sentence, otherwise an empty fragment would always match.
-        if previous and not _content_tokens(_CITATION.sub("", sentence)):
-            sentence = f"{previous} {sentence}"
-        parts[position] = _CITATION.sub(
-            lambda match, sentence=sentence: _check(match, sentence), parts[position]
-        )
+        fragment = parts[position]
+        sentence = fragment
+        # A citation written after a sentence break ("Fact. [1]") is validated
+        # against the preceding sentence, otherwise an empty fragment would
+        # always match. Only the fragment itself is rewritten.
+        if previous and not _content_tokens(_CITATION.sub("", fragment)):
+            sentence = f"{previous} {fragment}"
+        claim = _CITATION.sub("", sentence)
+        kept_here: set[int] = set()
+        rebuilt: list[str] = []
+        cursor = 0
+        for match in _CITATION.finditer(fragment):
+            rebuilt.append(fragment[cursor : match.start()])
+            rebuilt.append(_validate(match, claim, kept_here))
+            cursor = match.end()
+        rebuilt.append(fragment[cursor:])
+        parts[position] = "".join(rebuilt)
         previous = sentence
     answer = re.sub(r"[ \t]{2,}", " ", "".join(parts)).strip()
 

@@ -40,6 +40,8 @@ class Settings(BaseSettings):
     candidate_k: int = 20
     fusion_k: int = 15
     top_k: int = 5
+    # A result passes the gate when either signal is strong: rerank is a
+    # cross-encoder over question+chunk, vector is cosine only.
     # Cross-encoder logit. On sample_docs the 10 unrelated questions stay at or
     # below -10.01 while the weakest gold question scores -9.82.
     min_rerank_score: float = -9.9

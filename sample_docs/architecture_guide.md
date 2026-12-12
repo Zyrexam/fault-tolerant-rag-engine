@@ -6,6 +6,9 @@ the file through SHA-256, stores the raw bytes in the MinIO bucket `raw-docs`,
 and publishes `{job_id, document_id, tenant_id, minio_key}` to the Kafka topic
 `rag.ingest.jobs` with `acks=all`.
 
+Kafka topic layout: `rag.ingest.jobs` has 3 partitions and `rag.ingest.dlq` has
+1 partition; both use replication factor 1.
+
 ## Worker
 The worker consumes `rag.ingest.jobs` with auto-commit disabled. It parses,
 chunks, embeds and writes all chunks in one Postgres transaction before the
