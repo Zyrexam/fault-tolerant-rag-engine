@@ -5,13 +5,13 @@ from collections.abc import Awaitable, Callable, Sequence
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.config import settings
-from app.retrieval.hybrid import retrieve_hybrid
+from app.retrieval.hybrid import RetrievalResult, retrieve_hybrid
 from app.retrieval.reranker import rerank
 from app.worker.embedder import embed_query
 
 logger = logging.getLogger(__name__)
 
-RetrieveFn = Callable[[str, str], Awaitable[list[str]]]
+RetrieveFn = Callable[[str, str], Awaitable[list[RetrievalResult]]]
 
 
 def multi_query_rrf(
@@ -37,7 +37,7 @@ def make_retriever(
     *,
     top_k: int = settings.top_k,
 ) -> RetrieveFn:
-    async def retrieve(tenant_id: str, query: str) -> list[str]:
+    async def retrieve(tenant_id: str, query: str) -> list[RetrievalResult]:
         async with session_factory() as session:
             embedding = await asyncio.to_thread(embed_query, query)
             fused = await retrieve_hybrid(session, embedding, query, tenant_id=tenant_id)
@@ -81,6 +81,6 @@ def make_retriever(
             top["rerank_score"],
             top["vector_score"],
         )
-        return [result["content"] for result in ranked]
+        return ranked
 
     return retrieve

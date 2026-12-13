@@ -11,11 +11,13 @@ from app.agent.executor import (
     RunProgress,
     RunRecord,
     StepRecord,
+    _verify_code_answer,
 )
 from app.agent.llm_client import AgentLLM
 from app.agent.retrieval import RetrieveFn, multi_query_rrf
 from app.agent.steps import _parse_lines
 from app.db.models import RunStatus, StepStatus
+from app.retrieval.hybrid import RetrievalResult
 
 
 class ScriptedLLM(AgentLLM):
@@ -88,9 +90,31 @@ class MemoryStore:
 
 
 def make_retrieve(calls: list[tuple[str, str]]) -> RetrieveFn:
-    async def retrieve(tenant_id: str, query: str) -> list[str]:
+    async def retrieve(tenant_id: str, query: str) -> list[RetrievalResult]:
         calls.append((tenant_id, query))
-        return ["shared", f"{query}:a", f"{query}:b"]
+        return [
+            RetrievalResult(
+                content="shared",
+                vector_score=0.9,
+                bm25_score=0.5,
+                rrf_score=0.03,
+                rerank_score=0.9,
+            ),
+            RetrievalResult(
+                content=f"{query}:a",
+                vector_score=0.8,
+                bm25_score=0.0,
+                rrf_score=0.02,
+                rerank_score=0.5,
+            ),
+            RetrievalResult(
+                content=f"{query}:b",
+                vector_score=0.7,
+                bm25_score=0.0,
+                rrf_score=0.01,
+                rerank_score=0.2,
+            ),
+        ]
 
     return retrieve
 
@@ -235,6 +259,43 @@ async def test_out_of_range_citations_are_not_stored() -> None:
     synthesis = store.steps[(outcome.run_id, 3)].output
     assert synthesis["found"] is False
     assert synthesis["confidence"] == 0.0
+
+
+def test_the_code_verifier_picks_the_timeout_code() -> None:
+    contexts = [
+        "1. ERR_504_TIMEOUT is the timeout code: the upstream gateway did not answer.",
+        "Escalation code ESC-911 reaches the platform lead.",
+    ]
+
+    result = _verify_code_answer("Which timeout code sends a document to the DLQ?", contexts)
+
+    assert result is not None
+    assert result["answer"] == "[1] ERR_504_TIMEOUT"
+    assert result["citations"] == [1]
+
+
+def test_the_code_verifier_picks_the_escalation_code() -> None:
+    contexts = [
+        "1. ERR_504_TIMEOUT is the timeout code.",
+        "Escalation code ESC-911 reaches the platform lead.",
+    ]
+
+    result = _verify_code_answer("Which escalation code reaches the platform lead?", contexts)
+
+    assert result is not None
+    assert result["answer"] == "[2] ESC-911"
+
+
+def test_the_code_verifier_falls_back_when_ambiguous() -> None:
+    contexts = ["ERR_504_TIMEOUT on gateway errors.", "ESC-911 reaches the platform lead."]
+
+    assert _verify_code_answer("Which code should I use?", contexts) is None
+
+
+def test_the_code_verifier_ignores_non_code_questions() -> None:
+    result = _verify_code_answer("What retry backoff does the worker use?", ["ERR_504_TIMEOUT"])
+
+    assert result is None
 
 
 def test_multi_query_rrf_boosts_documents_in_several_lists() -> None:

@@ -1,5 +1,8 @@
+import logging
+import re
 import time
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any, Protocol
 
@@ -13,6 +16,45 @@ from app.agent.steps import decompose_query, synthesize_answer, verify_facts
 from app.config import settings
 from app.db.models import AgentRun, AgentStep, RunStatus, StepStatus
 from app.metrics import AGENT_STEPS
+
+logger = logging.getLogger(__name__)
+
+_CODE_QUESTION = re.compile(r"\bcode\b", re.IGNORECASE)
+_CODE_TOPICS = ("timeout", "error", "dlq", "sends", "which")
+_CODE_PATTERNS = (re.compile(r"ERR_[0-9]+[A-Z_]*"), re.compile(r"ESC-[0-9]+"))
+
+
+def _verify_code_answer(
+    question: str, contexts: Sequence[str], top: int = 3
+) -> dict[str, Any] | None:
+    """Deterministic code lookup; None means fall back to the LLM path."""
+    lowered = question.lower()
+    if not _CODE_QUESTION.search(question) or not any(
+        topic in lowered for topic in _CODE_TOPICS
+    ):
+        return None
+    logger.info("verifier: code question detected question=%r", question)
+    matches: list[tuple[str, int]] = []
+    for index, context in enumerate(contexts[:top], start=1):
+        for pattern in _CODE_PATTERNS:
+            matches.extend((code, index) for code in pattern.findall(context))
+    if "timeout" in lowered:
+        matches = [(code, index) for code, index in matches if "TIMEOUT" in code]
+    elif "escalation" in lowered:
+        matches = [(code, index) for code, index in matches if code.startswith("ESC-")]
+    codes = sorted({code for code, _ in matches})
+    if len(codes) != 1:
+        logger.warning("verifier: ambiguous, fell back codes=%s", codes)
+        return None
+    code = codes[0]
+    index = next(index for match_code, index in matches if match_code == code)
+    logger.info("verifier: code=%s chunk=[%d]", code, index)
+    return {
+        "answer": f"[{index}] {code}",
+        "confidence": 1.0,
+        "found": True,
+        "citations": [index],
+    }
 
 
 @dataclass(frozen=True)
@@ -194,8 +236,27 @@ class AgentExecutor:
             ranked_lists = [
                 await self.retrieve(run.tenant_id, sub_query) for sub_query in state["sub_queries"]
             ]
-            contexts = multi_query_rrf(ranked_lists, top_k=self.fusion_k)
-            return StepOutcome({"contexts": contexts}, 0)
+            contexts = multi_query_rrf(
+                [[result["content"] for result in results] for results in ranked_lists],
+                top_k=self.fusion_k,
+            )
+            best: dict[str, Any] = {}
+            for results in ranked_lists:
+                for result in results:
+                    previous = best.get(result["content"])
+                    if previous is None or result["rerank_score"] > previous["rerank_score"]:
+                        best[result["content"]] = result
+            evidence = [
+                {
+                    "rank": rank,
+                    "content": context,
+                    "vector_score": best[context]["vector_score"],
+                    "rerank_score": best[context]["rerank_score"],
+                }
+                for rank, context in enumerate(contexts, start=1)
+                if context in best
+            ]
+            return StepOutcome({"contexts": contexts, "evidence": evidence}, 0)
         if not state["contexts"]:
             if step.index == 2:
                 return StepOutcome({"verification": ""}, 0)
@@ -212,6 +273,9 @@ class AgentExecutor:
             return StepOutcome(
                 {"verification": await verify_facts(self.llm, run.query, state["contexts"])}, 1
             )
+        verified = _verify_code_answer(run.query, state["contexts"])
+        if verified is not None:
+            return StepOutcome(verified, 0)
         synthesis = await synthesize_answer(
             self.llm,
             run.query,

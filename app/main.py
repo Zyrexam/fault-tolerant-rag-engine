@@ -8,6 +8,7 @@ from app import metrics
 from app.api import agent, documents, search
 from app.config import settings
 from app.db.session import init_db
+from app.demo.router import router as demo_router
 from app.worker import consumer
 
 _OPEN_PATHS = frozenset({"/healthz"})
@@ -25,6 +26,7 @@ app = FastAPI(title="Fault-Tolerant RAG Engine", lifespan=lifespan)
 app.include_router(documents.router)
 app.include_router(search.router)
 app.include_router(agent.router)
+app.include_router(demo_router)
 
 
 @app.middleware("http")

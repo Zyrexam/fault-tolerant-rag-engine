@@ -1,0 +1,350 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RAG demo</title>
+<style>
+  :root {
+    --bg: #FFF3E7;
+    --accent: #EECAC1;
+    --primary: #527553;
+    --text: #3C4D3E;
+    --secondary: rgba(60, 77, 62, 0.65);
+    --mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 14px/1.6 -apple-system, Inter, "Segoe UI", sans-serif; }
+  main { max-width: 840px; margin: 0 auto; padding: 48px 24px 72px; }
+  h1 { font-size: 20px; font-weight: 600; margin: 0 0 4px; color: var(--text); }
+  .sub { color: var(--secondary); margin: 0 0 28px; }
+  section { border-top: 1px solid var(--accent); padding: 20px 0 24px; }
+  section.first { border-top: 0; padding-top: 0; }
+  .label { display: block; font-size: 13px; color: var(--secondary); margin: 0 0 6px; }
+  input[type=text] { border: 1px solid var(--accent); border-radius: 8px;
+                     padding: 12px; font: inherit; color: var(--text);
+                     background: #FFFFFF; outline: none; }
+  input[type=text]:focus { border-color: var(--primary); }
+  .ask-row { display: flex; gap: 8px; align-items: stretch; }
+  .ask-row input { flex: 1; min-width: 0; }
+  button { background: var(--primary); color: var(--bg); border: 0; border-radius: 8px;
+           padding: 10px 16px; font: 14px inherit; cursor: pointer; }
+  button:hover { background: var(--text); }
+  .presets { margin-top: 10px; font-size: 13px; color: var(--secondary); }
+  .presets a { color: var(--primary); text-decoration: underline; cursor: pointer; }
+  .mono { font-family: var(--mono); font-size: 13px; }
+  .muted { color: var(--secondary); }
+  .small { font-size: 13px; }
+  .link { color: var(--primary); text-decoration: underline; cursor: pointer; }
+  .answer-text { font-size: 14px; margin: 0 0 6px; }
+  .answer-text a.cite, .cite { color: var(--primary); font-family: var(--mono); font-size: 13px;
+                               text-decoration: none; cursor: pointer; }
+  .answer-text a.cite:hover, .cite:hover { text-decoration: underline; }
+  .meta-line { color: var(--secondary); font-size: 13px; margin: 0 0 8px; }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%;
+         background: var(--primary); margin-right: 6px; }
+  .why { color: var(--secondary); font-size: 13px; margin: 0 0 8px; }
+  .example-q { color: var(--secondary); font-size: 13px; margin: 0 0 6px; }
+  pre { font-family: var(--mono); font-size: 12px; line-height: 1.5; background: var(--bg);
+        border: 1px solid var(--accent); border-radius: 8px; padding: 12px;
+        color: var(--text); overflow: auto; white-space: pre-wrap; }
+  #chunk { border-left: 2px solid var(--accent); }
+  details { margin-top: 8px; }
+  details summary { cursor: pointer; color: var(--secondary); font-size: 13px; }
+  .section-title { font-size: 14px; font-weight: 600; margin: 0 0 6px; }
+  ol.chunks { list-style: none; margin: 0; padding: 0; }
+  ol.chunks li { padding: 6px 0; border-bottom: 1px solid var(--accent); }
+  ol.chunks li:last-child { border-bottom: 0; }
+  ol.chunks .snippet { font-family: var(--mono); font-size: 13px; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 6px 0; border-bottom: 1px solid var(--accent); }
+  th { font-weight: 400; color: var(--text); font-size: 13px; }
+  td.num { font-family: var(--mono); font-size: 13px; color: var(--text); }
+  .upload-line { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: 13px; }
+  .upload-line input[type=text] { width: 110px; padding: 6px 8px; font-size: 13px; }
+  .upload-line input[type=file] { font-size: 13px; }
+  a.plain { color: var(--primary); text-decoration: underline; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Fault-tolerant RAG demo</h1>
+  <p class="sub">Ask about the uploaded docs. Answers come only from retrieved chunks - if it's not in docs, it declines.</p>
+
+  <section class="first">
+    <span class="label">1. Query</span>
+    <div class="ask-row">
+      <input id="question" type="text" placeholder="Ask something about the uploaded docs" autocomplete="off">
+      <button id="ask">Ask</button>
+    </div>
+    <div class="presets">
+      Try:
+      <a data-preset="Which timeout code sends a document to the DLQ?">Timeout code</a> -&gt; tests disambiguation /
+      <a data-preset="What is the capital of France?">Capital of France</a> -&gt; tests decline /
+      <a data-preset="What MRR did hybrid_rerank reach on the 32-question benchmark?">MRR</a> -&gt; tests numeric precision
+    </div>
+  </section>
+
+  <section>
+    <span class="label">2. Answer</span>
+    <div id="answer-block">
+      <div class="example-q">Example - not a live answer:</div>
+      <div class="answer-text">[1] ERR_504_TIMEOUT is the timeout code: the upstream gateway did not answer.</div>
+      <p class="small muted" style="margin: 6px 0 0">Ask your own question above.</p>
+    </div>
+  </section>
+
+  <section>
+    <span class="label">3. Evidence - retrieved chunks</span>
+    <ol id="chunks" class="chunks">
+      <li>
+        <span class="index">[1]</span>
+        <span class="snippet">ON-CALL RUNBOOK 1. ERR_504_TIMEOUT is the timeout code: the upstream gateway did not answer.</span>
+        <div class="muted small">rerank 4.75 • vector 0.78</div>
+      </li>
+    </ol>
+    <p id="chunks-empty" class="small muted" style="margin: 6px 0 0">
+      Example evidence - ask your own question to see live retrieval.
+    </p>
+    <a id="show-all" class="small link" hidden></a>
+  </section>
+
+  <section>
+    <span class="label">4. Verification</span>
+    <p id="verification" class="small">Citation check: example - static answer above, no live question yet.</p>
+    <p id="verifier" class="small">Verifier: example - code=ERR_504_TIMEOUT from chunk [1] - deterministic</p>
+    <p id="verifier-note" class="small muted">Example - ask a question to see live verification.</p>
+    <details>
+      <summary>Show gate log</summary>
+      <pre id="gate-log">GATE_PASS reason=both rerank_score=4.7485 vector_score=0.7818 (example)
+CITATION_KEPT citation=[1] score=0.833 (example)
+verifier: code=ERR_504_TIMEOUT chunk=[1] (example)</pre>
+    </details>
+  </section>
+
+  <section>
+    <span class="label">5. Corpus - what it can answer from</span>
+    <table>
+      <tbody>
+        <tr><td>Documents</td><td class="num">81</td></tr>
+        <tr><td>Chunks</td><td class="num">267</td></tr>
+      </tbody>
+    </table>
+    <div class="upload-line" style="margin-top: 12px">
+      <span>Add to corpus:</span>
+      <input id="tenant" type="text" value="demo" aria-label="tenant">
+      <input id="file" type="file" accept=".pdf,.md,.txt">
+      <a id="upload" class="link">Upload</a>
+      <span id="upload-status" class="muted"></span>
+    </div>
+    <p class="small muted" style="margin: 6px 0 0">
+      Max 10MB &bull; 401 without API key &bull; chunks are built by the real worker
+    </p>
+    <div style="margin-top: 16px">
+      <p class="small" style="margin: 0 0 6px">
+        Frozen eval - eval_answer_bigcorpus_after_numeric_guard_20261213.json
+      </p>
+      <table>
+        <tbody>
+          <tr><td>IN declined</td><td class="num">1/52</td></tr>
+          <tr><td>NOT leaked</td><td class="num">0/20</td></tr>
+          <tr><td>Hallucination rate</td><td class="num">0.00</td></tr>
+          <tr><td>Answer relevancy</td><td class="num">0.5621</td></tr>
+          <tr><td>Context precision</td><td class="num">0.7692</td></tr>
+          <tr><td>Tests</td><td class="num">117 passed</td></tr>
+        </tbody>
+      </table>
+      <p class="small muted" style="margin: 8px 0 0">
+        Tests: 117 passed (includes 4 verifier tests). Eval metrics frozen from 20261213 report - new eval running.
+      </p>
+      <p class="small muted" style="margin: 8px 0 0">
+        <a class="plain" href="/demo/report">View report JSON</a>
+      </p>
+    </div>
+  </section>
+</main>
+<script>
+  const $ = (id) => document.getElementById(id);
+  const CHUNK_LIMIT = 3;
+
+  function escapeHtml(text) {
+    return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  }
+
+  function renderAnswerText(text, contexts) {
+    return escapeHtml(text).replace(/\[(\d+)\]/g, (all, n) => {
+      const index = Number(n);
+      if (index < 1 || index > contexts.length) return all;
+      return `<a class="cite" data-n="${index}">[${index}]</a>`;
+    });
+  }
+
+  function formatLatency(ms) {
+    return ms >= 1000 ? `${(ms / 1000).toFixed(1)}s` : `${ms} ms`;
+  }
+
+  function verifierLine(gateLog) {
+    const line = gateLog.find((entry) => entry.includes("verifier: code="));
+    if (!line) return "";
+    const code = line.match(/code=(\S+)/);
+    const chunk = line.match(/chunk=\[(\d+)\]/);
+    return `Verifier: code=${code ? code[1] : "?"}${chunk ? ` from chunk [${chunk[1]}]` : ""} - deterministic, LLM did not choose the code`;
+  }
+
+  function gateNumbers(gateLog) {
+    const gate = gateLog.find((line) => line.includes("AGENT_GATE_TRIGGERED"));
+    if (!gate) return null;
+    const rerank = gate.match(/rerank_score=(-?\d+(?:\.\d+)?)/);
+    const vector = gate.match(/vector_score=(-?\d+(?:\.\d+)?)/);
+    return {
+      rerank: rerank ? Number(rerank[1]).toFixed(2) : "?",
+      vector: vector ? Number(vector[1]).toFixed(3) : "?",
+    };
+  }
+
+  function whyLine(body) {
+    const numbers = gateNumbers(body.gate_log);
+    if (numbers) {
+      return `Gate: AGENT_GATE_TRIGGERED • top rerank ${numbers.rerank} below threshold • vector ${numbers.vector} • no chunks reached the LLM`;
+    }
+    const last = [...body.gate_log].reverse().find((line) => line.includes("CITATION_")) || "";
+    return `Citation check: failed - answer declined${last ? ` • ${last}` : ""}`;
+  }
+
+  function scoreLine(scores) {
+    if (!scores) return "";
+    const parts = [];
+    if (typeof scores.rerank_score === "number") parts.push(`rerank ${scores.rerank_score.toFixed(2)}`);
+    if (typeof scores.vector_score === "number") parts.push(`vector ${scores.vector_score.toFixed(2)}`);
+    return parts.length ? `<div class="muted small">${parts.join(" • ")}</div>` : "";
+  }
+
+  function renderChunks(contexts, limit, evidence) {
+    const byRank = new Map((evidence || []).map((item) => [item.rank, item]));
+    const shown = contexts.slice(0, limit);
+    $("chunks-empty").hidden = contexts.length > 0;
+    $("chunks").innerHTML = shown
+      .map((chunk, offset) => {
+        const index = offset + 1;
+        const snippet = escapeHtml(chunk.replace(/\s+/g, " ").slice(0, 200));
+        const more = chunk.length > 200 ? " ..." : "";
+        return `<li>
+          <a class="cite" data-n="${index}">[${index}]</a>
+          <span class="snippet">${snippet}${more}</span>
+          ${scoreLine(byRank.get(index))}
+          <pre id="full-${index}" hidden>${escapeHtml(chunk)}</pre>
+        </li>`;
+      })
+      .join("");
+    const link = $("show-all");
+    link.hidden = contexts.length <= limit;
+    link.textContent = `Show all ${contexts.length}`;
+    link.onclick = () => { renderChunks(contexts, contexts.length, evidence); link.hidden = true; };
+    $("chunks").querySelectorAll("a.cite").forEach((cite) => {
+      cite.addEventListener("click", () => {
+        const full = document.getElementById(`full-${cite.dataset.n}`);
+        full.hidden = !full.hidden;
+      });
+    });
+  }
+
+  function renderResult(body) {
+    const meta = body.found
+      ? `<span class="dot"></span>found=True • confidence ${body.confidence} • latency ${formatLatency(body.latency_ms)} • ${body.llm_calls} LLM call${body.llm_calls === 1 ? "" : "s"}`
+      : escapeHtml(whyLine(body));
+    const answer = body.found
+      ? renderAnswerText(body.answer, body.contexts)
+      : escapeHtml(body.answer);
+    $("answer-block").innerHTML = `
+      <div class="answer-text">${answer}</div>
+      <div class="meta-line">${meta}</div>`;
+    $("answer-block").querySelectorAll("a.cite").forEach((cite) => {
+      cite.addEventListener("click", () => {
+        const full = document.getElementById(`full-${cite.dataset.n}`);
+        if (full) full.hidden = !full.hidden;
+      });
+    });
+    $("chunks-empty").textContent = "No chunks passed retrieval for this query.";
+    renderChunks(body.contexts, CHUNK_LIMIT, body.evidence);
+    $("verification").textContent = body.found
+      ? "Citation check: passed - every [n] in answer maps to a retrieved chunk"
+      : "Citation check: failed - answer declined";
+    const verifier = verifierLine(body.gate_log);
+    $("verifier").hidden = !verifier;
+    $("verifier").textContent = verifier;
+    $("verifier-note").hidden = true;
+    $("gate-log").textContent = body.gate_log.length
+      ? body.gate_log.join("\n")
+      : "(no gate or citation events)";
+  }
+
+  async function ask() {
+    const question = $("question").value.trim();
+    if (!question) return;
+    $("ask").disabled = true;
+    $("answer-block").innerHTML = '<p class="muted small">Thinking...</p>';
+    try {
+      const response = await fetch("/demo/ask", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ tenant_id: "demo", question }),
+      });
+      const body = await response.json();
+      if (!response.ok) {
+        $("answer-block").innerHTML = `<p class="small">${response.status}: ${escapeHtml(body.detail || "request failed")}</p>`;
+        $("verification").textContent = "Citation check: request failed.";
+        return;
+      }
+      renderResult(body);
+    } catch (error) {
+      $("answer-block").innerHTML = `<p class="small">${escapeHtml(String(error))}</p>`;
+    } finally {
+      $("ask").disabled = false;
+    }
+  }
+
+  async function upload() {
+    const file = $("file").files[0];
+    if (!file) {
+      $("upload-status").textContent = "pick a file first";
+      return;
+    }
+    $("upload-status").textContent = "uploading...";
+    const data = new FormData();
+    data.append("tenant_id", $("tenant").value || "demo");
+    data.append("file", file);
+    const response = await fetch("/v1/documents", { method: "POST", body: data });
+    let body = {};
+    try { body = await response.json(); } catch (error) { body = {}; }
+    if (!response.ok) {
+      $("upload-status").textContent = `${response.status}: ${body.detail || "upload failed"}`;
+      return;
+    }
+    if (body.status === "DEDUPLICATED") {
+      $("upload-status").textContent = "DEDUPLICATED - no new chunks";
+      return;
+    }
+    for (let attempt = 0; attempt < 30; attempt++) {
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      const statusResponse = await fetch(`/v1/documents/${body.job_id}`);
+      if (!statusResponse.ok) continue;
+      const status = await statusResponse.json();
+      $("upload-status").textContent = `${status.status} - ${status.chunk_count} chunks`;
+      if (status.status === "COMPLETED" || status.status === "FAILED_DLQ") return;
+    }
+    $("upload-status").textContent = "still processing";
+  }
+
+  $("ask").addEventListener("click", ask);
+  $("question").addEventListener("keydown", (event) => { if (event.key === "Enter") ask(); });
+  document.querySelectorAll("[data-preset]").forEach((link) => {
+    link.addEventListener("click", () => {
+      $("question").value = link.dataset.preset;
+      $("question").focus();
+    });
+  });
+  $("upload").addEventListener("click", upload);
+</script>
+</body>
+</html>

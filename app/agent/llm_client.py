@@ -8,6 +8,7 @@ from app.config import Settings, settings
 logger = logging.getLogger(__name__)
 
 OLLAMA_BASE_URL = "http://127.0.0.1:11434/v1"
+MAX_COMPLETION_TOKENS = 512
 
 
 class AgentLLM:
@@ -22,11 +23,13 @@ class LLMClient(AgentLLM):
         model: str,
         api_key: str = "",
         timeout: float = 120.0,
+        max_tokens: int = MAX_COMPLETION_TOKENS,
     ) -> None:
         self.base_url = base_url.rstrip("/")
         self.model = model
         self.api_key = api_key
         self.timeout = timeout
+        self.max_tokens = max_tokens
         self._client = httpx.AsyncClient(timeout=timeout)
 
     async def complete(self, messages: list[dict[str, Any]]) -> str:
@@ -36,7 +39,12 @@ class LLMClient(AgentLLM):
         logger.info("LLM_REQUEST model=%s messages=%d", self.model, len(messages))
         response = await self._client.post(
             f"{self.base_url}/chat/completions",
-            json={"model": self.model, "messages": messages, "temperature": 0.0},
+            json={
+                "model": self.model,
+                "messages": messages,
+                "temperature": 0.0,
+                "max_tokens": self.max_tokens,
+            },
             headers=headers,
         )
         response.raise_for_status()
