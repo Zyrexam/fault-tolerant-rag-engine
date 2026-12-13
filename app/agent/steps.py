@@ -60,6 +60,10 @@ _RETRY_NO_CITATION = (
     "[1] or [2] citation from context."
 )
 _RETRY_BARE = "Answer with a full sentence, not just a citation."
+_RETRY_ECHO = (
+    "Your previous answer copied the context verbatim. Answer the question in "
+    "your own words, in at most two sentences, with a [1] or [2] citation."
+)
 
 
 @dataclass(frozen=True)
@@ -167,6 +171,7 @@ def check_citations(text: str, contexts: Sequence[str]) -> SynthesisResult:
         stripped += 1
         literal_stripped = True
     text = _LITERAL_CITATION.sub("", text)
+    had_citation = _CITATION.search(text) is not None
 
     def _validate(match: re.Match[str], claim: str, kept_here: set[int]) -> str:
         nonlocal confidence, stripped, bare_rejected
@@ -243,6 +248,21 @@ def check_citations(text: str, contexts: Sequence[str]) -> SynthesisResult:
         previous = sentence
     answer = re.sub(r"[ \t]{2,}", " ", "".join(parts)).strip()
 
+    if not kept and not had_citation and not is_refusal(answer):
+        # The claim may be supported even when the model forgot the marker:
+        # attach the best matching chunk instead of discarding the answer.
+        best_index, best_score = 0, 0.0
+        for position, context in enumerate(contexts, start=1):
+            score = citation_overlap(answer, context)
+            if score > best_score:
+                best_index, best_score = position, score
+        if best_index and best_score >= CITATION_SIMILARITY_THRESHOLD:
+            logger.warning(
+                "CITATION_AUTO_ADDED citation=[%d] score=%.3f", best_index, best_score
+            )
+            answer = f"{answer} [{best_index}]"
+            kept.append(best_index)
+
     if bare_rejected and not kept:
         logger.warning("CITATION_NOT_GROUNDED answer has no valid citations")
         return SynthesisResult(
@@ -295,9 +315,21 @@ async def synthesize_answer(
     echo = _echo_match(query, raw.strip(), contexts)
     if echo is not None:
         logger.warning("ECHO_DETECTED chunk=[%d] similarity=%.3f", *echo)
-        return SynthesisResult(
-            "Not grounded in retrieved context", 0.0, False, (), False, False
+        logger.warning("LLM_RETRY_ECHO reason=verbatim")
+        raw = await llm.complete(
+            [
+                *messages,
+                {"role": "assistant", "content": raw.strip()},
+                {"role": "user", "content": _RETRY_ECHO},
+            ]
         )
+        echo = _echo_match(query, raw.strip(), contexts)
+        if echo is not None:
+            logger.warning("ECHO_DETECTED chunk=[%d] similarity=%.3f", *echo)
+            return SynthesisResult(
+                "Not grounded in retrieved context", 0.0, False, (), False, False
+            )
+        return check_citations(raw.strip(), contexts)
     result = check_citations(raw.strip(), contexts)
     if _needs_citation_retry(result):
         if result.bare_rejected:

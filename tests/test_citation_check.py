@@ -118,3 +118,22 @@ def test_a_citation_after_a_claim_is_not_bare() -> None:
 
     assert result.citations == (1,)
     assert result.bare_rejected is False
+
+
+def test_a_supported_answer_without_a_marker_gets_the_best_citation(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    with caplog.at_level(logging.WARNING):
+        result = check_citations("The worker retries with backoff 1, 2, 4 seconds.", [CHUNK])
+
+    assert result.found is True
+    assert result.citations == (1,)
+    assert result.answer.endswith("[1]")
+    assert "CITATION_AUTO_ADDED citation=[1]" in caplog.text
+
+
+def test_an_unsupported_answer_without_a_marker_is_not_auto_cited() -> None:
+    result = check_citations("The CEO's favorite color is green.", [CHUNK])
+
+    assert result.citations == ()
+    assert result.found is False
