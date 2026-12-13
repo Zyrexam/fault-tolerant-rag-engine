@@ -119,21 +119,29 @@ def _content_tokens(text: str) -> set[str]:
     return {token for token in _TOKEN.findall(text.lower()) if token not in _STOPWORDS}
 
 
-def citation_overlap(sentence: str, chunk: str) -> float:
-    """Share of the sentence's content tokens that also occur in the chunk.
+def citation_overlap(
+    sentence: str, chunk: str, question_numbers: frozenset[str] = frozenset()
+) -> float:
+    """Token overlap damped by the share of answer numbers found in the chunk.
 
-    Numbers must all occur in the chunk: a wrong figure is the clearest sign
-    that the citation does not support the claim, and embeddings score a
-    contradicting number almost as high as a matching one.
+    score = token overlap x numeric fraction
+
+    The numeric fraction is the share of the claim's numbers that occur in the
+    chunk. Numbers that also occur in the question are paraphrase, not evidence
+    ("32-question benchmark"), so they are removed first; with no answer
+    numbers left the fraction is 1.0 and does not damp anything. A missing
+    answer number lowers the score instead of zeroing it, so one query-derived
+    number cannot veto an otherwise supported claim.
     """
     sentence_tokens = _content_tokens(sentence)
     if not sentence_tokens:
         return 1.0
     chunk_tokens = _content_tokens(chunk)
-    numbers = {token for token in sentence_tokens if token.isdigit()}
-    if not numbers <= chunk_tokens:
-        return 0.0
-    return len(sentence_tokens & chunk_tokens) / len(sentence_tokens)
+    numbers = {
+        token for token in sentence_tokens if token.isdigit()
+    } - question_numbers
+    fraction = len(numbers & chunk_tokens) / len(numbers) if numbers else 1.0
+    return len(sentence_tokens & chunk_tokens) / len(sentence_tokens) * fraction
 
 
 def _penalize(confidence: float, amount: float) -> float:
@@ -158,12 +166,17 @@ def _echo_match(query: str, answer: str, contexts: Sequence[str]) -> tuple[int, 
     return (index, ratio) if ratio > ECHO_SIMILARITY_THRESHOLD else None
 
 
-def check_citations(text: str, contexts: Sequence[str]) -> SynthesisResult:
+def check_citations(
+    text: str, contexts: Sequence[str], question: str = ""
+) -> SynthesisResult:
     confidence = 1.0
     kept: list[int] = []
     stripped = 0
     literal_stripped = False
     bare_rejected = False
+    question_numbers = frozenset(
+        token for token in _content_tokens(question) if token.isdigit()
+    )
 
     for literal in _LITERAL_CITATION.finditer(text):
         logger.warning("CITATION_INVALID_LITERAL citation=%s", literal.group(0))
@@ -193,7 +206,7 @@ def check_citations(text: str, contexts: Sequence[str]) -> SynthesisResult:
             confidence = _penalize(confidence, _INVALID_CITATION_PENALTY)
             stripped += 1
             return ""
-        score = citation_overlap(claim, contexts[index - 1])
+        score = citation_overlap(claim, contexts[index - 1], question_numbers)
         if score >= CITATION_SIMILARITY_THRESHOLD:
             logger.info("CITATION_KEPT citation=%s score=%.3f", match.group(0), score)
             kept.append(index)
@@ -201,7 +214,7 @@ def check_citations(text: str, contexts: Sequence[str]) -> SynthesisResult:
             return match.group(0)
         best_index, best_score = 0, 0.0
         for position, context in enumerate(contexts, start=1):
-            candidate = citation_overlap(claim, context)
+            candidate = citation_overlap(claim, context, question_numbers)
             if candidate > best_score:
                 best_index, best_score = position, candidate
         if (
@@ -253,7 +266,7 @@ def check_citations(text: str, contexts: Sequence[str]) -> SynthesisResult:
         # attach the best matching chunk instead of discarding the answer.
         best_index, best_score = 0, 0.0
         for position, context in enumerate(contexts, start=1):
-            score = citation_overlap(answer, context)
+            score = citation_overlap(answer, context, question_numbers)
             if score > best_score:
                 best_index, best_score = position, score
         if best_index and best_score >= CITATION_SIMILARITY_THRESHOLD:
@@ -329,8 +342,8 @@ async def synthesize_answer(
             return SynthesisResult(
                 "Not grounded in retrieved context", 0.0, False, (), False, False
             )
-        return check_citations(raw.strip(), contexts)
-    result = check_citations(raw.strip(), contexts)
+        return check_citations(raw.strip(), contexts, query)
+    result = check_citations(raw.strip(), contexts, query)
     if _needs_citation_retry(result):
         if result.bare_rejected:
             correction, reason = _RETRY_BARE, "bare"
@@ -352,5 +365,5 @@ async def synthesize_answer(
             return SynthesisResult(
                 "Not grounded in retrieved context", 0.0, False, (), False, False
             )
-        result = check_citations(raw.strip(), contexts)
+        result = check_citations(raw.strip(), contexts, query)
     return result

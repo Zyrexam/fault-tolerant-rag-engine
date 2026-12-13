@@ -2,7 +2,7 @@ import logging
 
 import pytest
 
-from app.agent.steps import _needs_citation_retry, check_citations
+from app.agent.steps import _needs_citation_retry, check_citations, citation_overlap
 
 CHUNK = (
     "Transient failures retry with backoff 1, 2, 4 seconds before the job is "
@@ -137,3 +137,32 @@ def test_an_unsupported_answer_without_a_marker_is_not_auto_cited() -> None:
 
     assert result.citations == ()
     assert result.found is False
+
+
+TABLE_CHUNK = (
+    "| vector_rerank | 0.7188 | 0.9688 | 1.0 | 0.8396 |\n"
+    "| hybrid_rerank | 0.7188 | 0.9688 | 1.0 | 0.8396 |"
+)
+
+
+def test_a_question_number_does_not_veto_a_supported_chunk() -> None:
+    score = citation_overlap(
+        "The 32-question benchmark reached 0.8396", TABLE_CHUNK, frozenset({"32"})
+    )
+
+    assert score > 0.0
+
+
+def test_the_mrr_claim_is_kept_when_32_comes_from_the_question() -> None:
+    claim = "The MRR reached by hybrid_rerank on the 32-question benchmark is 0.8396 [1]."
+
+    with_question = check_citations(
+        claim,
+        [TABLE_CHUNK],
+        question="What MRR did hybrid_rerank reach on the 32-question benchmark?",
+    )
+    without_question = check_citations(claim, [TABLE_CHUNK])
+
+    assert with_question.citations == (1,)
+    assert with_question.found is True
+    assert without_question.citations == ()
