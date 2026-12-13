@@ -47,7 +47,27 @@ def make_retriever(
         top = ranked[0]
         rerank_ok = top["rerank_score"] >= settings.min_rerank_score
         vector_ok = top["vector_score"] >= settings.min_vector_score
-        if not (rerank_ok or vector_ok):
+        if top["vector_score"] == 0.0:
+            # BM25-only top chunk: no semantic score at all, and the reranker is
+            # fooled by lexical overlap ("capital" city vs cost). Demand a much
+            # stronger rerank score, or dense support from another candidate.
+            dense_support = max(
+                (result["vector_score"] for result in ranked[1:]), default=0.0
+            )
+            passed = top["rerank_score"] >= 2.0 or (
+                rerank_ok and dense_support >= settings.min_vector_score
+            )
+            logger.warning(
+                "GATE_BM25_ONLY rerank_score=%.4f dense_support=%.4f passed=%s",
+                top["rerank_score"],
+                dense_support,
+                passed,
+            )
+            reason = "bm25"
+        else:
+            passed = rerank_ok or vector_ok
+            reason = "both" if rerank_ok and vector_ok else ("rerank" if rerank_ok else "vector")
+        if not passed:
             logger.warning(
                 "AGENT_GATE_TRIGGERED top_score=%.4f rerank_score=%.4f vector_score=%.4f",
                 top["rerank_score"],
@@ -55,7 +75,6 @@ def make_retriever(
                 top["vector_score"],
             )
             return []
-        reason = "both" if rerank_ok and vector_ok else ("rerank" if rerank_ok else "vector")
         logger.info(
             "GATE_PASS reason=%s rerank_score=%.4f vector_score=%.4f",
             reason,

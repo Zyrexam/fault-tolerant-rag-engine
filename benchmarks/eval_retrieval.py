@@ -118,10 +118,10 @@ def _write_pdf(path: Path) -> None:
     path.write_bytes(out.encode("latin-1"))
 
 
-def _load_corpus() -> list[tuple[str, str, list[str]]]:
+def _load_corpus(sources: tuple[str, ...] = SOURCES) -> list[tuple[str, str, list[str]]]:
     _write_pdf(SAMPLE_DIR / "oncall_handbook.pdf")
     corpus: list[tuple[str, str, list[str]]] = []
-    for name in SOURCES:
+    for name in sources:
         data = (SAMPLE_DIR / name).read_bytes()
         text = parse_to_text(data, name)
         corpus.append((name, text, chunk_text(text)))

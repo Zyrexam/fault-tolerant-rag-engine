@@ -31,7 +31,7 @@ from app.db.models import AgentStep
 from app.retrieval.hybrid import retrieve_hybrid
 from app.retrieval.reranker import rerank
 from app.worker.embedder import embed_query
-from eval_retrieval import GOLD, _load_corpus, _make_engine, _store
+from eval_retrieval import GOLD, SOURCES, _load_corpus, _make_engine, _store
 
 ROOT = Path(__file__).resolve().parent.parent
 REPORTS_DIR = ROOT / "reports"
@@ -80,6 +80,61 @@ TRICKY = [
     "What is the retention policy for agent step checkpoints?",
     "How much does the Enterprise plan cost?",
     "What is the database password used by the API?",
+]
+
+BIG_SOURCES = SOURCES + tuple(
+    f"big/{path.name}" for path in sorted((ROOT / "sample_docs" / "big").glob("*.md"))
+)
+
+# Extra IN questions for the repo's own documents (gold answer in the named doc).
+BIG_IN: list[tuple[str, list[str]]] = [
+    ("Which commit message types does the project use?", ["conventional commit"]),
+    ("How many tests passed with live Postgres after the Docker setup?", ["62 passed"]),
+    ("What MRR did hybrid_rerank reach on the 32-question benchmark?", ["0.8396"]),
+    ("Which retrieval parity ticket mentions hnsw.ef_search?", ["hnsw.ef_search"]),
+    ("What was the test count at the Phase 2 close?", ["102 passed"]),
+    ("What is the final min_vector_score?", ["min_vector_score = 0.57"]),
+    ("What is the honest answer relevancy split?", ["0.72 on answered rows"]),
+    ("Which endpoint ingests a document?", ["POST /v1/documents"]),
+    ("Which table stores the chunk embeddings?", ["document_chunks"]),
+    ("What are the retry backoffs for transient worker errors?", ["1s, 2s, 4s"]),
+    ("Which producer is stopped on worker shutdown?", ["DLQ producer"]),
+    ("Which tools run as CI gates?", ["ruff, mypy"]),
+    (
+        "What must the checkpoint test assert after resuming from a step-2 failure?",
+        ["saved_llm_calls == 2"],
+    ),
+    ("How many steps does the agent executor run?", ["four steps"]),
+    ("What RRF math guarantee does the hybrid test encode?", ["2 / (rrf_k + 1)"]),
+    (
+        "Which benchmark checks that re-uploading identical content costs zero embeddings?",
+        ["zero embeddings"],
+    ),
+    ("What was the audit's measured rerank-score separation?", ["-9.82..+8.58"]),
+    ("What is the documented vector dimension?", ["384-dimension"]),
+    ("Which file holds the domain glossary guidance?", ["GLOSSARY.md"]),
+    ("Where do issues live in this repo?", [".scratch/"]),
+]
+
+BIG_NOT = NOT_IN_DOCS + [
+    "What is the population of Tokyo?",
+    "How do I install Photoshop?",
+    "Who painted the Mona Lisa?",
+    "What is the speed of light?",
+    "What is the capital of Australia?",
+    "How many legs does a spider have?",
+    "What is the best coffee bean?",
+    "When did the Roman Empire fall?",
+    "How do I change a car tire?",
+    "What is the chemical symbol for gold?",
+]
+
+BIG_TRICKY = TRICKY + [
+    "What is the Kafka consumer group id?",
+    "Which port does the API listen on?",
+    "What is the API key used in production?",
+    "What is the embedding vector dimension?",
+    "Which cloud provider hosts the database?",
 ]
 
 
@@ -169,8 +224,8 @@ async def _answer(
     )
 
 
-async def _evaluate(model: str) -> dict[str, Any]:
-    corpus = _load_corpus()
+async def _evaluate(model: str, big: bool = False) -> dict[str, Any]:
+    corpus = _load_corpus(BIG_SOURCES) if big else _load_corpus()
     engine, admin, name = await _make_engine()
     llm = LLMClient(OLLAMA_BASE_URL, model)
     rows: list[dict[str, Any]] = []
@@ -178,11 +233,22 @@ async def _evaluate(model: str) -> dict[str, Any]:
         chunk_count = await _store(engine, corpus)
         factory = async_sessionmaker(engine, expire_on_commit=False)
         gold = {case["id"]: case for case in GOLD}
-        cases: list[tuple[str, str, list[str]]] = [
-            ("IN", gold[case_id]["question"], gold[case_id]["markers"]) for case_id in IN_DOCS
+        in_cases: list[tuple[str, list[str]]] = [
+            (gold[case_id]["question"], gold[case_id]["markers"]) for case_id in IN_DOCS
         ]
-        cases += [("NOT", question, []) for question in NOT_IN_DOCS]
-        cases += [("TRICKY", question, []) for question in TRICKY]
+        not_cases = list(NOT_IN_DOCS)
+        tricky_cases = list(TRICKY)
+        if big:
+            in_cases = [
+                (gold[case_id]["question"], gold[case_id]["markers"]) for case_id in gold
+            ] + BIG_IN
+            not_cases = BIG_NOT
+            tricky_cases = BIG_TRICKY
+        cases: list[tuple[str, str, list[str]]] = [
+            ("IN", question, markers) for question, markers in in_cases
+        ]
+        cases += [("NOT", question, []) for question in not_cases]
+        cases += [("TRICKY", question, []) for question in tricky_cases]
 
         for number, (kind, question, markers) in enumerate(cases, start=1):
             print(f"[{number}/{len(cases)}] {kind}: {question}")
@@ -318,13 +384,15 @@ def _print_report(report: dict[str, Any]) -> None:
 async def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--model", default="qwen2.5:1.5b")
+    parser.add_argument("--big", action="store_true")
     args = parser.parse_args()
 
-    report = await _evaluate(args.model)
+    report = await _evaluate(args.model, big=args.big)
     _print_report(report)
     REPORTS_DIR.mkdir(exist_ok=True)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
-    path = REPORTS_DIR / f"eval_answer_{stamp}.json"
+    prefix = "eval_answer_bigcorpus" if args.big else "eval_answer"
+    path = REPORTS_DIR / f"{prefix}_{stamp}.json"
     path.write_text(json.dumps(report, indent=2), encoding="utf-8")
     print(f"report: {path.relative_to(ROOT)}")
 

@@ -52,7 +52,21 @@ def _gate_results(
     means the mode has no rerank signal (vector search).
     """
 
+    dense_support = max((result["vector_score"] for result in results), default=0.0)
+
     def passes(result: RetrievalResult) -> bool:
+        if result["vector_score"] == 0.0 and min_rerank_score is not None:
+            # BM25-only row: no semantic score, so the reranker alone is not
+            # enough evidence - it is fooled by lexical overlap.
+            logger.warning(
+                "GATE_BM25_ONLY rerank_score=%.4f dense_support=%.4f",
+                result["rerank_score"],
+                dense_support,
+            )
+            return result["rerank_score"] >= 2.0 or (
+                result["rerank_score"] >= min_rerank_score
+                and dense_support >= min_vector_score
+            )
         return result["vector_score"] >= min_vector_score or (
             min_rerank_score is not None and result["rerank_score"] >= min_rerank_score
         )

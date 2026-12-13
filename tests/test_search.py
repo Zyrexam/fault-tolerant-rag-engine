@@ -205,6 +205,46 @@ def test_hybrid_gate_triggers_only_when_both_signals_are_weak(caplog: Any) -> No
     assert "GATE_TRIGGERED" in caplog.text
 
 
+def _bm25_only_result(content: str, rerank: float) -> RetrievalResult:
+    return RetrievalResult(
+        content=content,
+        vector_score=0.0,
+        bm25_score=1.2,
+        rrf_score=0.02,
+        rerank_score=rerank,
+    )
+
+
+def test_bm25_only_result_is_gated_when_rerank_is_weak(caplog: Any) -> None:
+    with caplog.at_level(logging.WARNING):
+        gated = _gate_results(
+            [_bm25_only_result("lexical", -1.47), _vector_result("dense", 0.4)],
+            min_vector_score=0.57,
+            min_rerank_score=-9.9,
+        )
+
+    assert [item["content"] for item in gated] == ["dense"]
+    assert "GATE_BM25_ONLY" in caplog.text
+
+
+def test_bm25_only_result_passes_with_a_strong_rerank() -> None:
+    gated = _gate_results(
+        [_bm25_only_result("lexical", 2.5)], min_vector_score=0.57, min_rerank_score=-9.9
+    )
+
+    assert [item["content"] for item in gated] == ["lexical"]
+
+
+def test_bm25_only_result_passes_with_dense_support() -> None:
+    gated = _gate_results(
+        [_bm25_only_result("lexical", -1.0), _vector_result("dense", 0.6)],
+        min_vector_score=0.57,
+        min_rerank_score=-9.9,
+    )
+
+    assert [item["content"] for item in gated] == ["lexical", "dense"]
+
+
 async def test_search_hybrid_gates_below_threshold(monkeypatch: Any) -> None:
     async def fake_hybrid(
         session: object,
