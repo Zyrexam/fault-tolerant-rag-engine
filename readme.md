@@ -116,7 +116,7 @@ Ollama runs on the host: `.env.example` already sets `AGENT_LLM_MODEL=qwen2.5:1.
 
 ```bash
 ollama pull qwen2.5:1.5b
-open http://localhost:8000/demo
+open http://localhost:8000/demo   # Windows: start http://localhost:8000/demo
 ```
 
 The demo asks questions about the uploaded docs and shows the answer with citations, per-chunk rerank/vector scores, the gate log and the verifier line.
@@ -182,6 +182,7 @@ python benchmarks/worker_crash_test.py --runs 3
 Worker fault-tolerance tests (real Postgres, Kafka and MinIO; run from the host with the compose stack up). `docker-compose.yml` publishes Kafka on host port 29092 for exactly this:
 
 ```powershell
+# once, if the clone has no venv: python -m venv .venv; .venv\Scripts\pip install -e ".[dev]"
 $env:KAFKA_BOOTSTRAP="localhost:29092"; $env:MINIO_ENDPOINT="localhost:9000"
 $env:POSTGRES_DSN="postgresql+asyncpg://rag:rag@127.0.0.1:5432/rag"
 $env:TEST_POSTGRES_DSN=$env:POSTGRES_DSN
