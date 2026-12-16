@@ -33,8 +33,12 @@ app.include_router(demo_router)
 async def api_key_guard(
     request: Request, call_next: Callable[[Request], Awaitable[Response]]
 ) -> Response:
+    # A browser cannot send X-API-Key when opening a page, so only the static
+    # demo HTML is exempt; its data calls and every /v1 route stay protected.
+    static_demo = request.method == "GET" and request.url.path == "/demo"
     if (
         settings.api_key
+        and not static_demo
         and request.url.path not in _OPEN_PATHS
         and request.headers.get("x-api-key") != settings.api_key
     ):

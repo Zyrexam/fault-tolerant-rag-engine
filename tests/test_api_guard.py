@@ -22,6 +22,17 @@ def test_api_key_is_enforced_when_configured(monkeypatch: Any) -> None:
     )
 
 
+def test_only_the_demo_page_is_open_when_an_api_key_is_set(monkeypatch: Any) -> None:
+    monkeypatch.setattr(settings, "api_key", "secret")
+    client = TestClient(app)
+
+    assert client.get("/demo").status_code == 200
+    assert client.post("/demo/ask", json={"question": "why"}).status_code == 401
+    assert client.get("/demo/report").status_code == 401
+    assert client.post("/v1/search", json={}).status_code == 401
+    assert client.get("/demo/report", headers={"X-API-Key": "secret"}).status_code == 200
+
+
 def test_upload_over_the_body_limit_is_rejected() -> None:
     client = TestClient(app)
 
