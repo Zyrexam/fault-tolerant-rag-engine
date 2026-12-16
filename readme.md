@@ -2,10 +2,10 @@
 
 > **Event-driven document ingestion, hybrid vector+lexical retrieval, and durable checkpointed multi-step AI agent orchestration** built on Apache Kafka, PostgreSQL (`pgvector` + `tsvector`), and MinIO.
 
-[![Python 3.11+](https://shields.io)](https://python.org)
-[![Apache Kafka](https://shields.io)](https://apache.org)
-[![PostgreSQL pgvector](https://shields.io)](https://github.com)
-[![Docker](https://shields.io)](https://docker.com)
+[![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)](https://python.org)
+[![Apache Kafka](https://img.shields.io/badge/Apache_Kafka-3.9-231F20?logo=apachekafka&logoColor=white)](https://kafka.apache.org)
+[![PostgreSQL pgvector](https://img.shields.io/badge/PostgreSQL-pgvector-4169E1?logo=postgresql&logoColor=white)](https://github.com/pgvector/pgvector)
+[![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white)](https://docker.com)
 
 ---
 
