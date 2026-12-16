@@ -15,7 +15,7 @@
 
 | Business Metric | Naive RAG Pipeline | This Engine | Business Impact |
 | :--- | :--- | :--- | :--- |
-| **Duplicate Re-Upload / Retry Cost** | Re-embed every upload | SHA-256 dedup returns `200 DEDUPLICATED`; no MinIO write, no Kafka event (verified against the real stack) | **No re-embedding on identical content** |
+| **Duplicate Re-Upload / Retry Cost** | Re-embed every upload | SHA-256 dedup returns `200 DEDUPLICATED` once the first job is COMPLETED (`202` while it is pending); no MinIO write, no Kafka event (verified against the real stack) | **No re-embedding on identical content** |
 | **Data Loss on Worker Crash** | Lost in-memory jobs / partial writes | Worker docker-killed mid-batch (exit 137), then replayed: 3/3 runs reached 234/234 chunks with 0 duplicate indexes (`reports/worker_crash_test_20261216_152614.log`) | **No partial chunk set** |
 | **Retrieval Quality (Recall@5)** | 93.8% (vector only), MRR 0.803 | 100% (hybrid + rerank), MRR 0.840 | **+6.2 pts Recall@5, +0.037 MRR** |
 | **Hybrid Fusion Alone** | — | Recall@5 93.8%, MRR 0.808 | **No recall lift over dense on this corpus; rerank is the lever** |
@@ -94,20 +94,23 @@ After `cp .env.example .env`, the one command to start everything is `docker com
 ```bash
 # First upload: Queued to Kafka -> Embedded -> Stored in pgvector
 curl -X POST http://localhost:8000/v1/documents \
-  -F "tenant_id=acme-corp" \
+  -F "tenant_id=demo" \
   -F "file=@sample_docs/architecture_guide.md"
 
-# Re-uploading the exact same file: Instant deduplication (\$0 compute)
+# Re-uploading the exact same file: \$0 compute, but 200 DEDUPLICATED only
+# after the first job is COMPLETED; while it is still pending you get 202
 curl -X POST http://localhost:8000/v1/documents \
-  -F "tenant_id=acme-corp" \
+  -F "tenant_id=demo" \
   -F "file=@sample_docs/architecture_guide.md"
 ```
+
+The uploads use tenant `demo`, which is the tenant the demo page asks as, so `/demo` can answer from them.
 
 ### 3. Run Hybrid Search vs. Vector-Only Search
 ```bash
 curl -X POST http://localhost:8000/v1/search \
   -H "Content-Type: application/json" \
-  -d '{"tenant_id": "acme-corp", "query": "How does Kafka DLQ handle ERR_504?", "mode": "hybrid", "top_k": 5}'
+  -d '{"tenant_id": "demo", "query": "How does Kafka DLQ handle ERR_504?", "mode": "hybrid", "top_k": 5}'
 ```
 
 ### 4. Open the demo
