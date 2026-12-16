@@ -9,6 +9,7 @@ from aiokafka import AIOKafkaConsumer, AIOKafkaProducer
 from minio import Minio
 from sqlalchemy import update
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.db.models import Document, DocumentChunk, DocumentStatus, IngestionJob
@@ -20,6 +21,9 @@ from app.worker.parser import ParseError, chunk_text, parse_to_text
 logger = logging.getLogger(__name__)
 
 RETRY_BACKOFFS = [1, 2, 4]
+# asyncpg rejects statements above 32767 bind parameters; 6 columns per row
+# means one INSERT can carry at most 5461 chunks. Batches stay in one transaction.
+CHUNK_INSERT_BATCH = 500
 
 _producer: AIOKafkaProducer | None = None
 _producer_lock = asyncio.Lock()
@@ -68,6 +72,19 @@ async def _download(minio_key: str) -> bytes:
     return await asyncio.to_thread(_read_object, minio_key)
 
 
+async def _insert_chunks(session: AsyncSession, rows: list[dict[str, Any]]) -> None:
+    for start in range(0, len(rows), CHUNK_INSERT_BATCH):
+        statement = insert(DocumentChunk).values(rows[start : start + CHUNK_INSERT_BATCH])
+        statement = statement.on_conflict_do_update(
+            constraint="uq_chunks_document_index",
+            set_={
+                "content": statement.excluded.content,
+                "embedding": statement.excluded.embedding,
+            },
+        )
+        await session.execute(statement)
+
+
 async def process_message(payload: dict[str, Any]) -> None:
     document_id = uuid.UUID(payload["document_id"])
 
@@ -104,15 +121,7 @@ async def process_message(payload: dict[str, Any]) -> None:
     ]
 
     async with session_factory() as session:
-        statement = insert(DocumentChunk).values(rows)
-        statement = statement.on_conflict_do_update(
-            constraint="uq_chunks_document_index",
-            set_={
-                "content": statement.excluded.content,
-                "embedding": statement.excluded.embedding,
-            },
-        )
-        await session.execute(statement)
+        await _insert_chunks(session, rows)
 
         document = await session.get(Document, document_id)
         if document is not None:
