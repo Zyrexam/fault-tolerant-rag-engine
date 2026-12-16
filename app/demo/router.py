@@ -21,8 +21,9 @@ router = APIRouter(prefix="/demo")
 _INDEX = Path(__file__).with_name("index.html")
 _REPORT = (
     Path(__file__).resolve().parents[2]
-    / "reports"
-    / "eval_answer_bigcorpus_after_numeric_guard_20261213.json"
+    / "benchmarks"
+    / "results"
+    / "eval_answer_bigcorpus_20261213_084231.json"
 )
 _LOG_TAGS = ("GATE_", "CITATION_", "ECHO_DETECTED", "LLM_RETRY", "verifier")
 

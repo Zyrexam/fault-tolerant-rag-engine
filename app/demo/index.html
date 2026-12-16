@@ -4,13 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>RAG demo</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='7' fill='%23527553'/%3E%3C/svg%3E">
 <style>
   :root {
     --bg: #FFF3E7;
     --accent: #EECAC1;
     --primary: #527553;
     --text: #3C4D3E;
-    --secondary: rgba(60, 77, 62, 0.65);
+    --secondary: rgba(60, 77, 62, 0.85);
     --mono: ui-monospace, SFMono-Regular, Menlo, monospace;
   }
   * { box-sizing: border-box; }
@@ -22,7 +23,7 @@
   section { border-top: 1px solid var(--accent); padding: 20px 0 24px; }
   section.first { border-top: 0; padding-top: 0; }
   .label { display: block; font-size: 13px; color: var(--secondary); margin: 0 0 6px; }
-  input[type=text] { border: 1px solid var(--accent); border-radius: 8px;
+  input[type=text] { border: 1px solid #9A7A70; border-radius: 8px;
                      padding: 12px; font: inherit; color: var(--text);
                      background: #FFFFFF; outline: none; }
   input[type=text]:focus { border-color: var(--primary); }
@@ -31,6 +32,10 @@
   button { background: var(--primary); color: var(--bg); border: 0; border-radius: 8px;
            padding: 10px 16px; font: 14px inherit; cursor: pointer; }
   button:hover { background: var(--text); }
+  button:disabled { opacity: 0.5; cursor: not-allowed; }
+  a:focus-visible, button:focus-visible, input:focus-visible, summary:focus-visible {
+    outline: 2px solid var(--primary); outline-offset: 2px;
+  }
   .presets { margin-top: 10px; font-size: 13px; color: var(--secondary); }
   .presets a { color: var(--primary); text-decoration: underline; cursor: pointer; }
   .mono { font-family: var(--mono); font-size: 13px; }
@@ -84,6 +89,11 @@
       <a data-preset="What is the capital of France?">Capital of France</a> -&gt; tests decline /
       <a data-preset="What MRR did hybrid_rerank reach on the 32-question benchmark?">MRR</a> -&gt; tests numeric precision
     </div>
+    <div style="margin-top: 8px">
+      <input id="api-key" type="password" aria-label="API key"
+             placeholder="API key (only if the server sets API_KEY)"
+             autocomplete="off" style="width: 300px; padding: 8px">
+    </div>
   </section>
 
   <section>
@@ -127,13 +137,13 @@ verifier: code=ERR_504_TIMEOUT chunk=[1] (example)</pre>
     <span class="label">5. Corpus - what it can answer from</span>
     <table>
       <tbody>
-        <tr><td>Documents</td><td class="num">81</td></tr>
-        <tr><td>Chunks</td><td class="num">267</td></tr>
+        <tr><td>Documents</td><td class="num" id="corpus-documents">-</td></tr>
+        <tr><td>Chunks</td><td class="num" id="corpus-chunks">-</td></tr>
       </tbody>
     </table>
     <div class="upload-line" style="margin-top: 12px">
       <span>Add to corpus:</span>
-      <input id="tenant" type="text" value="demo" aria-label="tenant">
+      <input id="tenant" type="text" value="demo" aria-label="Tenant id">
       <input id="file" type="file" accept=".pdf,.md,.txt">
       <a id="upload" class="link">Upload</a>
       <span id="upload-status" class="muted"></span>
@@ -143,30 +153,65 @@ verifier: code=ERR_504_TIMEOUT chunk=[1] (example)</pre>
     </p>
     <div style="margin-top: 16px">
       <p class="small" style="margin: 0 0 6px">
-        Frozen eval - eval_answer_bigcorpus_after_numeric_guard_20261213.json
+        Eval - <a class="plain" href="/demo/report">eval_answer_bigcorpus_20261213_084231.json</a>
       </p>
       <table>
-        <tbody>
-          <tr><td>IN declined</td><td class="num">1/52</td></tr>
-          <tr><td>NOT leaked</td><td class="num">0/20</td></tr>
-          <tr><td>Hallucination rate</td><td class="num">0.00</td></tr>
-          <tr><td>Answer relevancy</td><td class="num">0.5621</td></tr>
-          <tr><td>Context precision</td><td class="num">0.7692</td></tr>
-          <tr><td>Tests</td><td class="num">117 passed</td></tr>
+        <tbody id="eval-rows">
+          <tr><td>IN declined</td><td class="num">-</td></tr>
+          <tr><td>NOT leaked</td><td class="num">-</td></tr>
+          <tr><td>Hallucination rate</td><td class="num">-</td></tr>
+          <tr><td>Answer relevancy</td><td class="num">-</td></tr>
+          <tr><td>Context precision</td><td class="num">-</td></tr>
+          <tr><td>Faithfulness</td><td class="num">-</td></tr>
         </tbody>
       </table>
-      <p class="small muted" style="margin: 8px 0 0">
-        Tests: 117 passed (includes 4 verifier tests). Eval metrics frozen from 20261213 report - new eval running.
-      </p>
-      <p class="small muted" style="margin: 8px 0 0">
-        <a class="plain" href="/demo/report">View report JSON</a>
-      </p>
     </div>
   </section>
 </main>
 <script>
   const $ = (id) => document.getElementById(id);
   const CHUNK_LIMIT = 3;
+
+  function apiHeaders(extra) {
+    const headers = Object.assign({}, extra || {});
+    const key = $("api-key").value.trim();
+    if (key) headers["X-API-Key"] = key;
+    return headers;
+  }
+
+  function metric(value) {
+    return typeof value === "number" ? value.toFixed(4).replace(/0+$/, "").replace(/\.$/, "") : "-";
+  }
+
+  async function loadEval() {
+    try {
+      const response = await fetch("/demo/report", { headers: apiHeaders() });
+      if (!response.ok) {
+        $("eval-rows").innerHTML = `<tr><td>Eval report</td><td class="num">HTTP ${response.status}</td></tr>`;
+        return;
+      }
+      const report = await response.json();
+      const rows = report.rows || [];
+      const inRows = rows.filter((row) => row.kind === "IN");
+      const notRows = rows.filter((row) => row.kind === "NOT");
+      const metrics = report.metrics || {};
+      const values = [
+        ["IN declined", `${inRows.filter((row) => !row.found).length}/${inRows.length}`],
+        ["NOT leaked", `${notRows.filter((row) => row.found).length}/${notRows.length}`],
+        ["Hallucination rate", metric(metrics.hallucination_rate)],
+        ["Answer relevancy", metric(metrics.answer_relevancy)],
+        ["Context precision", metric(metrics.context_precision)],
+        ["Faithfulness", metric(metrics.faithfulness)],
+      ];
+      $("eval-rows").innerHTML = values
+        .map(([label, value]) => `<tr><td>${label}</td><td class="num">${value}</td></tr>`)
+        .join("");
+      $("corpus-documents").textContent = String((report.corpus || {}).documents ?? "-");
+      $("corpus-chunks").textContent = String((report.corpus || {}).chunks ?? "-");
+    } catch (error) {
+      $("eval-rows").innerHTML = `<tr><td>Eval report</td><td class="num">failed to load</td></tr>`;
+    }
+  }
 
   function escapeHtml(text) {
     return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -287,7 +332,7 @@ verifier: code=ERR_504_TIMEOUT chunk=[1] (example)</pre>
     try {
       const response = await fetch("/demo/ask", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: apiHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({ tenant_id: "demo", question }),
       });
       const body = await response.json();
@@ -314,7 +359,11 @@ verifier: code=ERR_504_TIMEOUT chunk=[1] (example)</pre>
     const data = new FormData();
     data.append("tenant_id", $("tenant").value || "demo");
     data.append("file", file);
-    const response = await fetch("/v1/documents", { method: "POST", body: data });
+    const response = await fetch("/v1/documents", {
+      method: "POST",
+      body: data,
+      headers: apiHeaders(),
+    });
     let body = {};
     try { body = await response.json(); } catch (error) { body = {}; }
     if (!response.ok) {
@@ -327,7 +376,9 @@ verifier: code=ERR_504_TIMEOUT chunk=[1] (example)</pre>
     }
     for (let attempt = 0; attempt < 30; attempt++) {
       await new Promise((resolve) => setTimeout(resolve, 1000));
-      const statusResponse = await fetch(`/v1/documents/${body.job_id}`);
+      const statusResponse = await fetch(`/v1/documents/${body.job_id}`, {
+        headers: apiHeaders(),
+      });
       if (!statusResponse.ok) continue;
       const status = await statusResponse.json();
       $("upload-status").textContent = `${status.status} - ${status.chunk_count} chunks`;
@@ -345,6 +396,8 @@ verifier: code=ERR_504_TIMEOUT chunk=[1] (example)</pre>
     });
   });
   $("upload").addEventListener("click", upload);
+  $("api-key").addEventListener("change", loadEval);
+  loadEval();
 </script>
 </body>
 </html>
