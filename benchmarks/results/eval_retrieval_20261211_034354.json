@@ -1,0 +1,574 @@
+{
+  "timestamp": "2026-12-11T03:43:54.415834+00:00",
+  "corpus": {
+    "documents": [
+      "architecture_guide.md",
+      "operations_runbook.txt",
+      "billing_policy.md",
+      "security_notes.txt",
+      "product_faq.md",
+      "release_notes.md",
+      "incident_postmortem.md",
+      "support_macros.txt",
+      "sla_terms.md",
+      "database_runbook.txt",
+      "sales_playbook.md",
+      "hr_policy.md",
+      "api_changelog.md",
+      "legal_notice.txt",
+      "onboarding_guide.md",
+      "troubleshooting_faq.txt",
+      "oncall_handbook.pdf"
+    ],
+    "chunks": 23,
+    "embed_model": "BAAI/bge-small-en-v1.5",
+    "rerank_model": "Xenova/ms-marco-MiniLM-L-6-v2"
+  },
+  "questions": 32,
+  "modes": {
+    "vector": {
+      "recall@1": 0.7188,
+      "recall@3": 0.9062,
+      "recall@5": 0.9375,
+      "mrr": 0.8031,
+      "details": [
+        {
+          "id": "dlq-topic",
+          "rank": 3
+        },
+        {
+          "id": "retry-backoff",
+          "rank": null
+        },
+        {
+          "id": "dedup-response",
+          "rank": 1
+        },
+        {
+          "id": "chunk-size",
+          "rank": 1
+        },
+        {
+          "id": "timeout-code",
+          "rank": 1
+        },
+        {
+          "id": "rrf-k",
+          "rank": 1
+        },
+        {
+          "id": "raw-storage",
+          "rank": 1
+        },
+        {
+          "id": "escalate-sku",
+          "rank": 3
+        },
+        {
+          "id": "refund-window",
+          "rank": 1
+        },
+        {
+          "id": "team-price",
+          "rank": 1
+        },
+        {
+          "id": "dedup-cost",
+          "rank": 2
+        },
+        {
+          "id": "failed-status",
+          "rank": 2
+        },
+        {
+          "id": "pdf-escalation",
+          "rank": 1
+        },
+        {
+          "id": "pdf-paging",
+          "rank": 2
+        },
+        {
+          "id": "refund-paraphrase",
+          "rank": 1
+        },
+        {
+          "id": "plan-paraphrase",
+          "rank": 1
+        },
+        {
+          "id": "retry-storm",
+          "rank": 1
+        },
+        {
+          "id": "embedding-progress",
+          "rank": 1
+        },
+        {
+          "id": "dlq-alert",
+          "rank": 5
+        },
+        {
+          "id": "accepted-types",
+          "rank": 1
+        },
+        {
+          "id": "cross-tenant",
+          "rank": 3
+        },
+        {
+          "id": "offset-order",
+          "rank": 1
+        },
+        {
+          "id": "invoice-prefix",
+          "rank": 1
+        },
+        {
+          "id": "sla-credit",
+          "rank": 1
+        },
+        {
+          "id": "pool-size",
+          "rank": 1
+        },
+        {
+          "id": "annual-discount",
+          "rank": 1
+        },
+        {
+          "id": "parental-leave",
+          "rank": 1
+        },
+        {
+          "id": "replaced-query",
+          "rank": 1
+        },
+        {
+          "id": "eu-residency",
+          "rank": 1
+        },
+        {
+          "id": "minio-console",
+          "rank": 1
+        },
+        {
+          "id": "dimension-error",
+          "rank": null
+        },
+        {
+          "id": "retention",
+          "rank": 1
+        }
+      ]
+    },
+    "hybrid": {
+      "recall@1": 0.7188,
+      "recall@3": 0.9062,
+      "recall@5": 0.9375,
+      "mrr": 0.8083,
+      "details": [
+        {
+          "id": "dlq-topic",
+          "rank": 3
+        },
+        {
+          "id": "retry-backoff",
+          "rank": null
+        },
+        {
+          "id": "dedup-response",
+          "rank": 2
+        },
+        {
+          "id": "chunk-size",
+          "rank": 1
+        },
+        {
+          "id": "timeout-code",
+          "rank": 1
+        },
+        {
+          "id": "rrf-k",
+          "rank": 1
+        },
+        {
+          "id": "raw-storage",
+          "rank": 1
+        },
+        {
+          "id": "escalate-sku",
+          "rank": 1
+        },
+        {
+          "id": "refund-window",
+          "rank": 1
+        },
+        {
+          "id": "team-price",
+          "rank": 1
+        },
+        {
+          "id": "dedup-cost",
+          "rank": 2
+        },
+        {
+          "id": "failed-status",
+          "rank": 2
+        },
+        {
+          "id": "pdf-escalation",
+          "rank": 1
+        },
+        {
+          "id": "pdf-paging",
+          "rank": 2
+        },
+        {
+          "id": "refund-paraphrase",
+          "rank": 1
+        },
+        {
+          "id": "plan-paraphrase",
+          "rank": 1
+        },
+        {
+          "id": "retry-storm",
+          "rank": 1
+        },
+        {
+          "id": "embedding-progress",
+          "rank": 1
+        },
+        {
+          "id": "dlq-alert",
+          "rank": 5
+        },
+        {
+          "id": "accepted-types",
+          "rank": 1
+        },
+        {
+          "id": "cross-tenant",
+          "rank": 3
+        },
+        {
+          "id": "offset-order",
+          "rank": 1
+        },
+        {
+          "id": "invoice-prefix",
+          "rank": 1
+        },
+        {
+          "id": "sla-credit",
+          "rank": 1
+        },
+        {
+          "id": "pool-size",
+          "rank": 1
+        },
+        {
+          "id": "annual-discount",
+          "rank": 1
+        },
+        {
+          "id": "parental-leave",
+          "rank": 1
+        },
+        {
+          "id": "replaced-query",
+          "rank": 1
+        },
+        {
+          "id": "eu-residency",
+          "rank": 1
+        },
+        {
+          "id": "minio-console",
+          "rank": 1
+        },
+        {
+          "id": "dimension-error",
+          "rank": null
+        },
+        {
+          "id": "retention",
+          "rank": 1
+        }
+      ]
+    },
+    "vector_rerank": {
+      "recall@1": 0.7188,
+      "recall@3": 0.9688,
+      "recall@5": 1.0,
+      "mrr": 0.8396,
+      "details": [
+        {
+          "id": "dlq-topic",
+          "rank": 2
+        },
+        {
+          "id": "retry-backoff",
+          "rank": 2
+        },
+        {
+          "id": "dedup-response",
+          "rank": 2
+        },
+        {
+          "id": "chunk-size",
+          "rank": 1
+        },
+        {
+          "id": "timeout-code",
+          "rank": 1
+        },
+        {
+          "id": "rrf-k",
+          "rank": 1
+        },
+        {
+          "id": "raw-storage",
+          "rank": 1
+        },
+        {
+          "id": "escalate-sku",
+          "rank": 1
+        },
+        {
+          "id": "refund-window",
+          "rank": 1
+        },
+        {
+          "id": "team-price",
+          "rank": 1
+        },
+        {
+          "id": "dedup-cost",
+          "rank": 3
+        },
+        {
+          "id": "failed-status",
+          "rank": 1
+        },
+        {
+          "id": "pdf-escalation",
+          "rank": 1
+        },
+        {
+          "id": "pdf-paging",
+          "rank": 1
+        },
+        {
+          "id": "refund-paraphrase",
+          "rank": 3
+        },
+        {
+          "id": "plan-paraphrase",
+          "rank": 1
+        },
+        {
+          "id": "retry-storm",
+          "rank": 1
+        },
+        {
+          "id": "embedding-progress",
+          "rank": 2
+        },
+        {
+          "id": "dlq-alert",
+          "rank": 2
+        },
+        {
+          "id": "accepted-types",
+          "rank": 5
+        },
+        {
+          "id": "cross-tenant",
+          "rank": 1
+        },
+        {
+          "id": "offset-order",
+          "rank": 2
+        },
+        {
+          "id": "invoice-prefix",
+          "rank": 1
+        },
+        {
+          "id": "sla-credit",
+          "rank": 1
+        },
+        {
+          "id": "pool-size",
+          "rank": 1
+        },
+        {
+          "id": "annual-discount",
+          "rank": 1
+        },
+        {
+          "id": "parental-leave",
+          "rank": 1
+        },
+        {
+          "id": "replaced-query",
+          "rank": 1
+        },
+        {
+          "id": "eu-residency",
+          "rank": 1
+        },
+        {
+          "id": "minio-console",
+          "rank": 1
+        },
+        {
+          "id": "dimension-error",
+          "rank": 1
+        },
+        {
+          "id": "retention",
+          "rank": 1
+        }
+      ]
+    },
+    "hybrid_rerank": {
+      "recall@1": 0.7188,
+      "recall@3": 0.9688,
+      "recall@5": 1.0,
+      "mrr": 0.8396,
+      "details": [
+        {
+          "id": "dlq-topic",
+          "rank": 2
+        },
+        {
+          "id": "retry-backoff",
+          "rank": 2
+        },
+        {
+          "id": "dedup-response",
+          "rank": 2
+        },
+        {
+          "id": "chunk-size",
+          "rank": 1
+        },
+        {
+          "id": "timeout-code",
+          "rank": 1
+        },
+        {
+          "id": "rrf-k",
+          "rank": 1
+        },
+        {
+          "id": "raw-storage",
+          "rank": 1
+        },
+        {
+          "id": "escalate-sku",
+          "rank": 1
+        },
+        {
+          "id": "refund-window",
+          "rank": 1
+        },
+        {
+          "id": "team-price",
+          "rank": 1
+        },
+        {
+          "id": "dedup-cost",
+          "rank": 3
+        },
+        {
+          "id": "failed-status",
+          "rank": 1
+        },
+        {
+          "id": "pdf-escalation",
+          "rank": 1
+        },
+        {
+          "id": "pdf-paging",
+          "rank": 1
+        },
+        {
+          "id": "refund-paraphrase",
+          "rank": 3
+        },
+        {
+          "id": "plan-paraphrase",
+          "rank": 1
+        },
+        {
+          "id": "retry-storm",
+          "rank": 1
+        },
+        {
+          "id": "embedding-progress",
+          "rank": 2
+        },
+        {
+          "id": "dlq-alert",
+          "rank": 2
+        },
+        {
+          "id": "accepted-types",
+          "rank": 5
+        },
+        {
+          "id": "cross-tenant",
+          "rank": 1
+        },
+        {
+          "id": "offset-order",
+          "rank": 2
+        },
+        {
+          "id": "invoice-prefix",
+          "rank": 1
+        },
+        {
+          "id": "sla-credit",
+          "rank": 1
+        },
+        {
+          "id": "pool-size",
+          "rank": 1
+        },
+        {
+          "id": "annual-discount",
+          "rank": 1
+        },
+        {
+          "id": "parental-leave",
+          "rank": 1
+        },
+        {
+          "id": "replaced-query",
+          "rank": 1
+        },
+        {
+          "id": "eu-residency",
+          "rank": 1
+        },
+        {
+          "id": "minio-console",
+          "rank": 1
+        },
+        {
+          "id": "dimension-error",
+          "rank": 1
+        },
+        {
+          "id": "retention",
+          "rank": 1
+        }
+      ]
+    }
+  }
+}
